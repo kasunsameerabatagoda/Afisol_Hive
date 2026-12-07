@@ -1,0 +1,25 @@
+# Build outputs & caches
+.dotnet/
+.vs/
+**/bin/
+**/obj/
+**/node_modules/
+AfisolHiveP/frontend/dist/
+AfisolHiveP/src/HiveP.Api/wwwroot/
+AfisolHiveP/publish/
+**/storage/
+
+# Database dumps & local SQLite files
+database/backups/
+*.db
+*.db-shm
+*.db-wal
+
+# Environment & IDE files
+.env
+.env.*
+appsettings.Development.json
+*.user
+*.suo
+.DS_Store
+Thumbs.db

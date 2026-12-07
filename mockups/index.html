@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AFISOL HiveP — Nifty Theme Mockup</title>
+  <style>
+    :root {
+      --bg: #f4f6fa;
+      --surface: #ffffff;
+      --rail: #1e2330;
+      --rail-hover: #2a3142;
+      --border: #e6ebf2;
+      --text: #1c2434;
+      --muted: #64748b;
+      --purple: #00ba88;
+      --purple-2: #00a377;
+      --blue: #5865f2;
+      --green: #00ba88;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+    body { background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Top Bar */
+    .topbar {
+      height: 48px; background: var(--surface); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; }
+    .brand-logo {
+      width: 26px; height: 26px; border-radius: 8px;
+      background: linear-gradient(135deg, #00ba88, #0ea5e9);
+      display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 800;
+    }
+    .search-box {
+      width: 340px; max-width: 40vw; background: #f2f4f8; border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 12px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; color: var(--muted); cursor: pointer;
+    }
+    .search-box input {
+      border: none; background: transparent; outline: none; width: 100%; font-size: 13px; color: var(--text);
+    }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .role-pill {
+      display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: #fafbff; cursor: pointer; font-size: 12px; font-weight: 600;
+    }
+    .role-pill:hover { border-color: var(--purple); }
+    .avatar {
+      width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+      color: #fff; font-size: 11px; font-weight: 700; flex-shrink: 0;
+    }
+
+    /* Main 3-Pane Shell */
+    .shell { display: flex; flex: 1; min-height: 0; padding: 8px; gap: 8px; }
+
+    /* Left Dark Rail */
+    .rail {
+      width: 64px; background: var(--rail); border-radius: 12px; color: #b7bccb;
+      display: flex; flex-direction: column; align-items: center; padding: 12px 6px; gap: 8px; flex-shrink: 0;
+    }
+    .rail-item {
+      width: 52px; padding: 8px 4px; border-radius: 10px; display: flex; flex-direction: column;
+      align-items: center; gap: 4px; font-size: 10px; cursor: pointer; transition: 0.15s; text-align: center;
+    }
+    .rail-item:hover { background: var(--rail-hover); color: #fff; }
+    .rail-item.active { background: rgba(0, 186, 136, 0.16); color: #00d69f; }
+    .rail-icon { font-size: 16px; }
+    .rail-spacer { flex: 1; }
+
+    /* Center Workspace */
+    .workspace {
+      flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      display: flex; flex-direction: column; min-width: 0; position: relative; overflow: hidden;
+    }
+    .ws-header {
+      padding: 12px 18px 0; border-bottom: 1px solid var(--border); background: var(--surface);
+    }
+    .ws-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .ws-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+    .ws-tabs { display: flex; align-items: center; gap: 18px; }
+    .ws-tab {
+      padding: 8px 2px; font-size: 13px; color: var(--muted); cursor: pointer;
+      border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 6px; font-weight: 500;
+    }
+    .ws-tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+    .ws-body { flex: 1; overflow-y: auto; padding: 18px; position: relative; }
+
+    /* Buttons */
+    .btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: #f3f4f8; }
+    .btn-primary { background: var(--purple); border-color: var(--purple); color: #fff; }
+    .btn-primary:hover { background: var(--purple-2); }
+
+    /* List View */
+    .group-header {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 6px;
+      color: #fff; font-size: 12px; font-weight: 700; margin: 14px 0 8px;
+    }
+    .bg-blue { background: var(--blue); }
+    .bg-gray { background: #9ca3af; }
+    .bg-green { background: var(--green); }
+    .task-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    .task-table th {
+      text-align: left; font-size: 11px; color: var(--muted); font-weight: 600;
+      padding: 6px 10px; border-bottom: 1px solid var(--border);
+    }
+    .task-table td { padding: 10px; border-bottom: 1px solid #f0f2f7; font-size: 13px; vertical-align: middle; }
+    .task-row:hover { background: #fafbfe; }
+    .status-select {
+      border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 11px; font-weight: 600;
+      background: #fff; cursor: pointer;
+    }
+    .prio { font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+    .prio-high { color: var(--amber); }
+    .prio-normal { color: var(--blue); }
+    .prio-low { color: var(--muted); }
+
+    /* Board View */
+    .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+    .column { background: #f8f9fc; border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .col-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .card {
+      background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .card-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+    .card-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
+
+    /* Launch Plan / Reporting Artifact */
+    .artifact-hero {
+      background: linear-gradient(120deg, #1e2330, #0f766e 60%, #00ba88);
+      color: #fff; border-radius: 14px; padding: 20px 22px; margin-bottom: 16px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .artifact-badge {
+      display: inline-block; background: rgba(255,255,255,0.16); padding: 3px 10px;
+      border-radius: 999px; font-size: 11px; font-weight: 600; margin-bottom: 8px;
+    }
+    .status-pill {
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: #22c55e; color: #fff;
+    }
+    .panel { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; background: #fff; }
+    .panel-title { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 12px; }
+    .timeline-row { display: grid; grid-template-columns: 140px 1fr; align-items: center; margin-bottom: 10px; font-size: 12px; }
+    .track { height: 10px; background: #eef0f7; border-radius: 999px; position: relative; overflow: hidden; }
+    .bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #22c55e); }
+    .workstreams { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .ws-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .pill-sm { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+    .pill-green { background: #dcfce7; color: #166534; }
+    .pill-amber { background: #fef3c7; color: #92400e; }
+
+    /* Generating Overlay (Image 5) */
+    .generating-overlay {
+      position: absolute; inset: 0; background: radial-gradient(circle at center, #2b124c, #0d0b14);
+      color: #fff; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 20;
+    }
+    .generating-overlay.show { display: flex; }
+    .heart-orb {
+      width: 64px; height: 64px; border-radius: 20px;
+      background: linear-gradient(135deg, #ec4899, #f97316, #8b5cf6);
+      display: grid; place-items: center; font-size: 28px; animation: pulse 1s infinite alternate;
+    }
+    @keyframes pulse { from { transform: scale(0.95); opacity: 0.8; } to { transform: scale(1.08); opacity: 1; } }
+
+    /* Agent Control & Sales Q&A */
+    .agent-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
+    .agent-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: #fafbfe; }
+    .toggle { cursor: pointer; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; border: none; }
+    .toggle.on { background: #dcfce7; color: #166534; }
+    .toggle.off { background: #fee2e2; color: #991b1b; }
+
+    /* Right Channel Pane */
+    .chat-pane {
+      width: 340px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden;
+    }
+    .chat-head {
+      padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 700; font-size: 14px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .chat-messages { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.45; }
+    .msg-author { font-weight: 700; margin-right: 6px; }
+    .msg-time { font-size: 11px; color: var(--muted); }
+    .mention { background: #ede9fe; color: #5b21b6; padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+    .chat-input-wrap { padding: 10px; border-top: 1px solid var(--border); background: #fafbfe; }
+    .quick-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .chip {
+      font-size: 10.5px; background: #fff; border: 1px solid var(--border); border-radius: 999px;
+      padding: 3px 8px; cursor: pointer; color: var(--purple); font-weight: 600;
+    }
+    .chip:hover { background: #f3e8ff; }
+    .chat-form { display: flex; gap: 6px; }
+    .chat-form input {
+      flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; outline: none;
+    }
+
+    /* Apps Directory Modal (Image 6) & Login Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(17, 18, 24, 0.45); display: none;
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal {
+      background: #fff; border-radius: 14px; padding: 20px; width: 680px; max-width: 92vw;
+      box-shadow: var(--shadow); max-height: 85vh; overflow-y: auto;
+    }
+    .apps-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-top: 14px; font-size: 12px; }
+    .apps-col h4 { font-size: 10px; color: var(--muted); letter-spacing: 0.06em; margin-bottom: 10px; }
+    .apps-col div { padding: 5px 0; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .apps-col div:hover { color: var(--purple); }
+  </style>
+</head>
+<body>
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">H</div>
+      <span>AFISOL HiveP</span>
+    </div>
+    <div class="search-box">
+      <input id="searchInput" type="text" placeholder="Search tasks, questions, or agents (⌘K)..." oninput="renderAll()" />
+    </div>
+    <div class="topbar-right">
+      <button class="btn" onclick="openModal('appsModal')">Apps Directory</button>
+      <div class="role-pill" onclick="openModal('loginModal')" title="Switch Logged-in User">
+        <div class="avatar" id="currentAvatar" style="background:#1882ff">J</div>
+        <span id="currentUserLabel">Jake (Developer)</span>
+        <span>▾</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3-Pane Shell -->
+  <div class="shell">
+    <!-- Left Dark Rail -->
+    <nav class="rail">
+      <div class="rail-item" onclick="switchTab('summary')"><span class="rail-icon">🏠</span>Home</div>
+      <div class="rail-item active" onclick="switchTab('list')"><span class="rail-icon">🪐</span>Spaces</div>
+      <div class="rail-item" onclick="document.getElementById('chatInput').focus()"><span class="rail-icon">💬</span>Chat</div>
+      <div class="rail-item" onclick="switchTab('agents')"><span class="rail-icon">🧠</span>Agents</div>
+      <div class="rail-item" onclick="openModal('appsModal')"><span class="rail-icon">🎛️</span>Apps</div>
+      <div class="rail-spacer"></div>
+      <div class="rail-item" onclick="openModal('loginModal')"><span class="rail-icon">🔐</span>Login</div>
+    </nav>
+
+    <!-- Center Workspace -->
+    <main class="workspace">
+      <div class="ws-header">
+        <div class="ws-title-row">
+          <div class="ws-title">🚀 Atlas 2.0 <span style="font-size:11px;color:var(--muted);font-weight:500;">Space</span></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="addTaskBtn" onclick="addTaskPrompt()">+ Add Task (BA)</button>
+            <button class="btn btn-primary" onclick="triggerReportingArtifact()">✨ Generate Summary Plan</button>
+          </div>
+        </div>
+        <div class="ws-tabs">
+          <div class="ws-tab active" data-tab="list" onclick="switchTab('list')">☰ List</div>
+          <div class="ws-tab" data-tab="board" onclick="switchTab('board')">◫ Board</div>
+          <div class="ws-tab" data-tab="summary" onclick="switchTab('summary')">💜 Launch Plan</div>
+          <div class="ws-tab" data-tab="sales" onclick="switchTab('sales')">💼 Sales Q&amp;A</div>
+          <div class="ws-tab" data-tab="agents" onclick="switchTab('agents')">⚙️ Agent Control</div>
+        </div>
+      </div>
+
+      <div class="ws-body" id="wsBody"></div>
+
+      <!-- Generating Artifact Overlay (Image 5) -->
+      <div class="generating-overlay" id="genOverlay">
+        <div class="heart-orb">💜</div>
+        <div style="font-size:12px;letter-spacing:0.15em;color:#d8b4fe;">CREATING INTERACTIVE ARTIFACT</div>
+      </div>
+    </main>
+
+    <!-- Right Channel (#atlas-launch) -->
+    <aside class="chat-pane">
+      <div class="chat-head">
+        <span># atlas-launch</span>
+        <span style="font-size:11px;color:var(--green);font-weight:600;">● 3 Agents Online</span>
+      </div>
+      <div class="chat-messages" id="chatMessages"></div>
+      <div class="chat-input-wrap">
+        <div class="quick-chips">
+          <span class="chip" onclick="sendPreset('@BA-Agent add API rate-limit task for Jake')">@BA-Agent add task</span>
+          <span class="chip" onclick="sendPreset('@Sales-Agent ask if SSO ships Dec 10')">@Sales-Agent question</span>
+          <span class="chip" onclick="sendPreset('@Reporting-Agent summarize sprint')">@Reporting-Agent summary</span>
+        </div>
+        <form class="chat-form" onsubmit="handleChatSubmit(event)">
+          <input id="chatInput" type="text" placeholder="Message #atlas-launch or @Agent..." />
+          <button class="btn btn-primary" type="submit">Send</button>
+        </form>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Login / Role Switcher Modal -->
+  <div class="modal-backdrop" id="loginModal" onclick="if(event.target===this)closeModal('loginModal')">
+    <div class="modal" style="width:420px;">
+      <h3 style="margin-bottom:6px;">System Login — Select Role</h3>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">Switch user to test Developer task updates, BA task creation, Sales Q&amp;A, and Platform Agent Control.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn" style="text-align:left;padding:10px;" onclick="loginAs('Jake','developer','#1882ff')">👨‍💻 <strong>Jake</strong> — Developer (Login &amp; update assigned tasks, answer Sales Q&amp;A)</button>
+        <button class="btn" style="text-align:left;padding:10px;" onclick="loginAs('Priya','ba','#6e42f5')">📋 <strong>Priya</strong> — Business Analyst (Create &amp; assign tasks, invoke BA Agent)</button>
+        <button class="btn" style="text-align:left;padding:10px;" onclick="loginAs('Sarah','sales','#d97706')">💼 <strong>Sarah</strong> — Sales Lead (Place client questions via Sales Agent)</button>
+        <button class="btn" style="text-align:left;padding:10px;" onclick="loginAs('Kasun','admin','#111218')">🛡️ <strong>Kasun</strong> — Platform Admin (Control &amp; toggle all Agents)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Apps Directory Modal (Image 6) -->
+  <div class="modal-backdrop" id="appsModal" onclick="if(event.target===this)closeModal('appsModal')">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>Platform Modules</h3>
+        <button class="btn" onclick="closeModal('appsModal')">Close</button>
+      </div>
+      <div class="apps-grid">
+        <div class="apps-col"><h4>PROJECTS</h4><div onclick="switchTab('list');closeModal('appsModal')">✅ Tasks</div><div onclick="switchTab('board');closeModal('appsModal')">◫ Board</div><div>📊 Dashboards</div><div>📅 Gantt</div><div>🏁 Sprints</div></div>
+        <div class="apps-col"><h4>COMMUNICATION</h4><div onclick="closeModal('appsModal')">#️⃣ Chat</div><div>📞 SyncUp</div><div>📥 Inbox</div><div>🎥 Clips</div></div>
+        <div class="apps-col"><h4>KNOWLEDGE</h4><div>📄 Docs</div><div>📊 Sheets</div><div>📝 Notepad</div><div>📚 Wiki</div><div>📋 Forms</div></div>
+        <div class="apps-col"><h4>TIME</h4><div>🗓️ Calendar</div><div>⚡ Automations</div><div>⏱️ Time tracking</div></div>
+        <div class="apps-col"><h4>AGENTS</h4><div onclick="switchTab('agents');closeModal('appsModal')">🤖 BA Agent</div><div onclick="switchTab('sales');closeModal('appsModal')">💼 Sales Agent</div><div onclick="switchTab('summary');closeModal('appsModal')">📈 Reporting Agent</div></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      currentUser: { name: 'Jake', role: 'developer', color: '#1882ff' },
+      activeTab: 'list',
+      agents: [
+        { id: 'ba', name: 'Business Analyst Agent', slug: '@BA-Agent', enabled: true, model: 'Gemini Pro', desc: 'Parses requirements & chat to create and assign tasks to developers.', runs: 14 },
+        { id: 'sales', name: 'Sales Agent', slug: '@Sales-Agent', enabled: true, model: 'Gemini Flash', desc: 'Logs client questions, links them to engineering tasks, and tracks SLAs.', runs: 9 },
+        { id: 'reporting', name: 'Reporting Agent', slug: '@Reporting-Agent', enabled: true, model: 'Gemini Pro', desc: 'Summarizes sprint progress and generates Interactive Launch Plan artifacts.', runs: 7 },
+      ],
+      tasks: [
+        { id: 1, title: 'Confirm the launch date', status: 'in_progress', assignee: 'Priya', due: 'Dec 10', priority: 'Normal' },
+        { id: 2, title: 'Fix the last two auth bugs', status: 'in_progress', assignee: 'Jake', due: 'Dec 3', priority: 'High' },
+        { id: 3, title: 'Send the launch update', status: 'open', assignee: 'Sarah', due: 'Dec 9', priority: 'Low' },
+        { id: 4, title: 'Finish screens before launch', status: 'open', assignee: 'Mia', due: 'Dec 4', priority: 'Normal' },
+        { id: 5, title: 'Lock the pricing page', status: 'done', assignee: 'Sarah', due: 'Nov 29', priority: 'Normal' },
+        { id: 6, title: 'Approve launch scope', status: 'done', assignee: 'Priya', due: 'Nov 28', priority: 'Low' },
+      ],
+      questions: [
+        { id: 'Q-14', client: 'Acme Corp', question: 'Does SSO (SAML) ship in Atlas 2.0 on Dec 10?', assignee: 'Jake', status: 'Open', answer: '' },
+        { id: 'Q-13', client: 'Globex', question: 'Are annual enterprise discounts locked on the pricing page?', assignee: 'Sarah', status: 'Answered', answer: 'Yes, pricing page was locked Nov 29.' },
+      ],
+      messages: [
+        { author: 'Jake', color: '#1882ff', time: '9:02 am', text: 'Engineering is close. Two bugs left, both fixed this week.' },
+        { author: 'Sarah', color: '#d97706', time: '9:08 am', text: 'Marketing is ready. We just need the final date.' },
+        { author: 'Priya', color: '#6e42f5', time: '9:15 am', text: '<span class="mention">@BA-Agent</span> add Jake\'s two bugs to the list.' },
+        { author: 'BA Agent', color: '#8b5cf6', time: '9:15 am', text: 'Created "Fix the last two auth bugs" for Jake, due Dec 3.' },
+        { author: 'Reporting Agent', color: '#16a34a', time: '9:17 am', text: 'The Atlas 2.0 Launch Plan artifact is ready.' },
+      ]
+    };
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('.ws-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+      renderWorkspace();
+    }
+
+    function loginAs(name, role, color) {
+      state.currentUser = { name, role, color };
+      document.getElementById('currentUserLabel').textContent = `${name} (${role.toUpperCase()})`;
+      const av = document.getElementById('currentAvatar');
+      av.textContent = name[0];
+      av.style.background = color;
+      closeModal('loginModal');
+      renderAll();
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('show'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+
+    function updateTaskStatus(id, newStatus) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = newStatus;
+      state.messages.push({
+        author: state.currentUser.name, color: state.currentUser.color, time: 'Just now',
+        text: `Updated <strong>${t.title}</strong> → <em>${newStatus.replace('_', ' ')}</em>`
+      });
+      renderAll();
+    }
+
+    function addTaskPrompt() {
+      const title = prompt('New task title (BA / BA Agent):');
+      if (!title) return;
+      const assignee = prompt('Assign to developer (e.g. Jake, Mia, Priya):', 'Jake') || 'Jake';
+      state.tasks.unshift({ id: Date.now(), title, status: 'open', assignee, due: 'Dec 8', priority: 'Normal' });
+      state.messages.push({ author: 'BA Agent', color: '#8b5cf6', time: 'Just now', text: `Created "${title}" and assigned to ${assignee}.` });
+      renderAll();
+    }
+
+    function answerQuestion(qid) {
+      const q = state.questions.find(x => x.id === qid);
+      const ans = prompt(`Answer for ${qid}: ${q.question}`);
+      if (!ans) return;
+      q.answer = ans; q.status = 'Answered';
+      state.messages.push({ author: state.currentUser.name, color: state.currentUser.color, time: 'Just now', text: `Answered ${qid}: "${ans}"` });
+      renderAll();
+    }
+
+    function toggleAgent(id) {
+      const a = state.agents.find(x => x.id === id);
+      if (state.currentUser.role !== 'admin') {
+        alert('Only Platform Admin can enable/disable agents. Switch role to Kasun (Admin) via Login.');
+        return;
+      }
+      a.enabled = !a.enabled;
+      renderWorkspace();
+    }
+
+    function triggerReportingArtifact() {
+      const ov = document.getElementById('genOverlay');
+      ov.classList.add('show');
+      setTimeout(() => {
+        ov.classList.remove('show');
+        switchTab('summary');
+      }, 900);
+    }
+
+    function sendPreset(text) {
+      document.getElementById('chatInput').value = text;
+      handleChatSubmit({ preventDefault: () => {} });
+    }
+
+    function handleChatSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      state.messages.push({ author: state.currentUser.name, color: state.currentUser.color, time: 'Just now', text: txt });
+
+      if (txt.includes('@BA-Agent')) {
+        const ba = state.agents.find(a => a.id === 'ba');
+        if (!ba.enabled) {
+          state.messages.push({ author: 'Platform', color: '#dc2626', time: 'Just now', text: '⚠️ BA Agent is currently disabled by Platform Admin.' });
+        } else {
+          ba.runs++;
+          const clean = txt.replace('@BA-Agent', '').trim() || 'Implement API rate-limiter';
+          state.tasks.unshift({ id: Date.now(), title: clean, status: 'open', assignee: 'Jake', due: 'Dec 6', priority: 'High' });
+          state.messages.push({ author: 'BA Agent', color: '#8b5cf6', time: 'Just now', text: `Created task "<strong>${clean}</strong>" and assigned to Jake.` });
+        }
+      } else if (txt.includes('@Sales-Agent')) {
+        const sa = state.agents.find(a => a.id === 'sales');
+        sa.runs++;
+        const qText = txt.replace('@Sales-Agent', '').trim() || 'Client asks if SSO ships Dec 10?';
+        const qid = 'Q-' + (15 + state.questions.length);
+        state.questions.unshift({ id: qid, client: 'Enterprise Lead', question: qText, assignee: 'Jake', status: 'Open', answer: '' });
+        state.messages.push({ author: 'Sales Agent', color: '#d97706', time: 'Just now', text: `Logged Sales Question <strong>${qid}</strong> for Jake: "${qText}"` });
+      } else if (txt.includes('@Reporting-Agent')) {
+        const ra = state.agents.find(a => a.id === 'reporting');
+        ra.runs++;
+        const doneCount = state.tasks.filter(t => t.status === 'done').length;
+        const openQ = state.questions.filter(q => q.status === 'Open').length;
+        state.messages.push({
+          author: 'Reporting Agent', color: '#16a34a', time: 'Just now',
+          text: `Summary: ${doneCount}/${state.tasks.length} tasks done, ${openQ} open sales question(s). Updated Launch Plan.`
+        });
+        triggerReportingArtifact();
+      }
+      renderAll();
+    }
+
+    function renderWorkspace() {
+      const body = document.getElementById('wsBody');
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const filteredTasks = state.tasks.filter(t => t.title.toLowerCase().includes(q) || t.assignee.toLowerCase().includes(q));
+
+      if (state.activeTab === 'list') {
+        const groups = [
+          { key: 'in_progress', label: 'In Progress', cls: 'bg-blue' },
+          { key: 'open', label: 'Open', cls: 'bg-gray' },
+          { key: 'done', label: 'Done', cls: 'bg-green' }
+        ];
+        body.innerHTML = groups.map(g => {
+          const items = filteredTasks.filter(t => t.status === g.key);
+          return `
+            <div class="group-header ${g.cls}">${g.label} <span style="opacity:.85">${items.length}</span></div>
+            <table class="task-table">
+              <thead><tr><th>Name</th><th>Assignee</th><th>Due</th><th>Priority</th><th>Status</th></tr></thead>
+              <tbody>
+                ${items.map(t => `
+                  <tr class="task-row">
+                    <td><strong>${t.title}</strong></td>
+                    <td>${t.assignee}</td>
+                    <td>${t.due}</td>
+                    <td><span class="prio prio-${t.priority.toLowerCase()}">⚑ ${t.priority}</span></td>
+                    <td>
+                      <select class="status-select" onchange="updateTaskStatus(${t.id}, this.value)">
+                        <option value="open" ${t.status==='open'?'selected':''}>Open</option>
+                        <option value="in_progress" ${t.status==='in_progress'?'selected':''}>In Progress</option>
+                        <option value="done" ${t.status==='done'?'selected':''}>Done</option>
+                      </select>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>`;
+        }).join('');
+      } else if (state.activeTab === 'board') {
+        const cols = [
+          { key: 'open', label: 'Open', cls: 'bg-gray' },
+          { key: 'in_progress', label: 'In Progress', cls: 'bg-blue' },
+          { key: 'done', label: 'Done', cls: 'bg-green' }
+        ];
+        body.innerHTML = `<div class="board">${cols.map(c => {
+          const items = filteredTasks.filter(t => t.status === c.key);
+          return `
+            <div class="column">
+              <div class="col-head"><span class="group-header ${c.cls}" style="margin:0">${c.label} ${items.length}</span></div>
+              ${items.map(t => `
+                <div class="card">
+                  <div class="card-title">${t.title}</div>
+                  <div class="card-meta">
+                    <span>👤 ${t.assignee} · 📅 ${t.due}</span>
+                    <select class="status-select" onchange="updateTaskStatus(${t.id}, this.value)">
+                      <option value="open" ${t.status==='open'?'selected':''}>Open</option>
+                      <option value="in_progress" ${t.status==='in_progress'?'selected':''}>In Progress</option>
+                      <option value="done" ${t.status==='done'?'selected':''}>Done</option>
+                    </select>
+                  </div>
+                </div>`).join('')}
+            </div>`;
+        }).join('')}</div>`;
+      } else if (state.activeTab === 'summary') {
+        const doneCount = state.tasks.filter(t => t.status === 'done').length;
+        const pct = Math.round((doneCount / Math.max(state.tasks.length, 1)) * 100);
+        body.innerHTML = `
+          <div class="artifact-hero">
+            <div>
+              <div class="artifact-badge">💜 Interactive Artifact · Reporting Agent</div>
+              <h2 style="font-size:20px;margin-bottom:4px;">Atlas 2.0 Launch Plan</h2>
+              <div style="font-size:12px;opacity:.85;">Generated by Reporting Agent · ${doneCount}/${state.tasks.length} tasks done (${pct}%)</div>
+            </div>
+            <div class="status-pill">${pct === 100 ? 'Shipped' : 'On Track'}</div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">TIMELINE</div>
+            <div class="timeline-row"><span>Engineering</span><div class="track"><div class="bar" style="width:78%"></div></div></div>
+            <div class="timeline-row"><span>Design</span><div class="track"><div class="bar" style="width:90%"></div></div></div>
+            <div class="timeline-row"><span>Sales Readiness</span><div class="track"><div class="bar" style="width:65%"></div></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">WORKSTREAMS</div>
+            <div class="workstreams">
+              <div class="ws-card"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><strong>Engineering</strong><span class="pill-sm pill-green">On track</span></div><div style="font-size:12px;color:var(--muted);">Jake: Auth bugs due Dec 3</div></div>
+              <div class="ws-card"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><strong>Design</strong><span class="pill-sm pill-amber">Needs review</span></div><div style="font-size:12px;color:var(--muted);">Mia: Sign-off by Dec 4</div></div>
+              <div class="ws-card"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><strong>Sales Q&amp;A</strong><span class="pill-sm pill-amber">${state.questions.filter(x=>x.status==='Open').length} Open</span></div><div style="font-size:12px;color:var(--muted);">Sarah: Client SSO check</div></div>
+            </div>
+          </div>`;
+      } else if (state.activeTab === 'sales') {
+        body.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <h3>Sales Agent — Client Questions</h3>
+            <button class="btn btn-primary" onclick="sendPreset('@Sales-Agent ask if custom branding is in v2.0')">+ Place Question via Sales Agent</button>
+          </div>
+          ${state.questions.map(q => `
+            <div class="panel">
+              <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+                <strong>${q.id} · ${q.client}</strong>
+                <span class="pill-sm ${q.status==='Answered'?'pill-green':'pill-amber'}">${q.status}</span>
+              </div>
+              <div style="font-size:13px;margin-bottom:8px;">${q.question}</div>
+              <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;">
+                <span>Assigned Responder: <strong>${q.assignee}</strong></span>
+                ${q.status==='Open' ? `<button class="btn" onclick="answerQuestion('${q.id}')">Answer Question</button>` : `<span style="color:var(--green)">✓ ${q.answer}</span>`}
+              </div>
+            </div>`).join('')}`;
+      } else if (state.activeTab === 'agents') {
+        body.innerHTML = `
+          <div style="margin-bottom:12px;">
+            <h3>Platform Agent Control Plane</h3>
+            <p style="font-size:12px;color:var(--muted);">Govern specialized agents, toggle availability, and inspect execution counts. (Requires Admin role to toggle)</p>
+          </div>
+          <div class="agent-grid">
+            ${state.agents.map(a => `
+              <div class="agent-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <strong>${a.name}</strong>
+                  <button class="toggle ${a.enabled?'on':'off'}" onclick="toggleAgent('${a.id}')">${a.enabled?'ENABLED':'DISABLED'}</button>
+                </div>
+                <div style="font-size:11px;color:var(--purple);font-weight:600;margin-bottom:6px;">${a.slug} · ${a.model} · ${a.runs} runs</div>
+                <div style="font-size:12px;color:var(--muted);">${a.desc}</div>
+              </div>`).join('')}
+          </div>`;
+      }
+    }
+
+    function renderChat() {
+      const box = document.getElementById('chatMessages');
+      box.innerHTML = state.messages.map(m => `
+        <div class="msg">
+          <div class="avatar" style="background:${m.color}">${m.author[0]}</div>
+          <div>
+            <div><span class="msg-author">${m.author}</span><span class="msg-time">${m.time}</span></div>
+            <div>${m.text}</div>
+          </div>
+        </div>`).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderAll() { renderWorkspace(); renderChat(); }
+    renderAll();
+  </script>
+</body>
+</html>

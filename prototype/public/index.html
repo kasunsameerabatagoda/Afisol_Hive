@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AFISOL HiveP — Enterprise Agent Task & Chat System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400&family=Plus+Jakarta+Sans:wght@400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f1f4f9; --surface: #ffffff;
+      --navy: #19356b; --navy-2: #132954; --navy-light: #eef4ff;
+      --border: #e2e8f0; --text: #1e293b; --muted: #64748b;
+      --accent: #19356b; --accent-hover: #23478c;
+      --blue: #2563eb; --green: #059669; --amber: #d97706; --red: #e04f3e;
+      --shadow-sm: 0 2px 8px rgba(15, 40, 84, 0.04);
+      --shadow-md: 0 8px 24px rgba(15, 40, 84, 0.09);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-weight: 400 !important; -webkit-font-smoothing: antialiased; }
+    body { background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
+
+    /* Top Bar */
+    .topbar { height: 52px; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; flex-shrink: 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #fff; }
+    .brand-logo { width: 28px; height: 28px; border-radius: 7px; background: #fff; display: grid; place-items: center; color: var(--navy); font-size: 14px; }
+    .search-box { width: 320px; max-width: 32vw; background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.2); border-radius: 999px; padding: 6px 14px; }
+    .search-box input { border: none; background: transparent; outline: none; width: 100%; font-size: 12.5px; color: #fff; }
+    .search-box input::placeholder { color: rgba(255,255,255,0.7); }
+    .role-pill { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.1); color: #fff; cursor: pointer; font-size: 12px; }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .fb-icon-btn { position: relative; width: 34px; height: 34px; border-radius: 50%; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.18); color: #fff; display: grid; place-items: center; cursor: pointer; transition: 0.15s; }
+    .fb-icon-btn:hover { background: rgba(255,255,255,0.24); }
+    .fb-badge { position: absolute; top: -5px; right: -5px; background: #e41e3f; color: #fff; font-size: 10px; min-width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--navy); }
+    .avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 11px; flex-shrink: 0; }
+
+    /* Main Shell */
+    .shell { display: flex; flex: 1; min-height: 0; }
+
+    /* White Left Sidebar */
+    .rail { width: 220px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 2px; flex-shrink: 0; overflow-y: auto; }
+    .sidebar-profile { display: flex; flex-direction: column; align-items: center; padding: 8px 8px 14px; border-bottom: 1px solid var(--border); margin-bottom: 8px; text-align: center; }
+    .sidebar-avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 16px; margin-bottom: 6px; }
+    .rail-item { width: 100%; padding: 9px 11px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; cursor: pointer; color: #3b4b68; transition: 0.15s; }
+    .rail-item:hover { background: #f3f6fb; color: var(--navy); }
+    .rail-item.active { background: var(--navy); color: #fff; }
+    .nav-label { display: inline-flex; align-items: center; gap: 10px; }
+    .icon { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.75; fill: none; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    .sub-menu { padding-left: 14px; display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; }
+    .sub-item { padding: 7px 10px; border-radius: 7px; font-size: 12px; color: #475569; cursor: pointer; }
+    .sub-item:hover { background: #f1f5f9; color: var(--navy); }
+    .sub-item.active { background: var(--navy-light); color: var(--navy); }
+    .rail-spacer { flex: 1; }
+
+    /* Main Content Area */
+    .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--bg); }
+    .ws-body { flex: 1; overflow-y: auto; padding: 18px 22px; }
+    .ws-body.flush { padding: 12px; overflow: hidden; display: flex; flex-direction: column; }
+
+    .page-head { background: var(--navy); color: #fff; padding: 14px 22px; margin: -18px -22px 18px; display: flex; align-items: center; justify-content: space-between; }
+    .page-head h2 { font-size: 16px; color: #fff; }
+    .page-head .btn-white { background: #fff; color: var(--navy); border: 1px solid #fff; border-radius: 7px; padding: 7px 14px; font-size: 12px; cursor: pointer; }
+    .page-head .btn-white:hover { background: #eef4ff; }
+
+    .btn { border: 1px solid #cbd5e1; background: #fff; color: var(--text); padding: 7px 14px; border-radius: 7px; font-size: 12px; cursor: pointer; transition: 0.15s; }
+    .btn:hover { background: #f8fafc; }
+    .btn-primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger { background: var(--red); border-color: var(--red); color: #fff; }
+    .btn-sm { padding: 4px 10px; font-size: 11.5px; border-radius: 6px; }
+
+    .panel { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(15, 40, 84, 0.03); }
+
+    /* Tables (Tasks, AI Agents, Access Keys, Chat Report) */
+    .data-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 40, 84, 0.03); }
+    .data-table th { text-align: left; font-size: 11.5px; color: #334155; padding: 11px 14px; background: #f8fafc; border-bottom: 1px solid var(--border); }
+    .data-table td { padding: 12px 14px; border-bottom: 1px solid #f1f5f9; font-size: 12.5px; vertical-align: middle; color: #334155; }
+    .data-table tr:last-child td { border-bottom: none; }
+    .data-table tr:hover td { background: #fafcff; }
+    .code-link { color: #2563eb; font-size: 12px; }
+    .status-text-active { color: #16a34a; font-size: 12px; }
+    .status-pill { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 11px; }
+    .pill-active { background: #dcfce7; color: #166534; }
+    .pill-inactive { background: #f1f5f9; color: #475569; }
+    .pill-blue { background: #eef4ff; color: #1d4ed8; }
+    .code-chip { display: inline-block; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 5px; padding: 2px 7px; font-size: 11px; color: #475569; margin-top: 3px; }
+
+    /* 3-Column Chat Interface (Matches Reference Images 1 & 10) */
+    .chat-shell { display: grid; grid-template-columns: 275px 1fr 265px; flex: 1; min-height: 0; background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-sm); }
+    .chat-list-col { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; position: relative; background: #fff; }
+    .chat-list-top { padding: 12px; border-bottom: 1px solid var(--border); }
+    .chat-search { width: 100%; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 12px; outline: none; margin: 8px 0; }
+    .chat-filter-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: #f1f5f9; padding: 3px; border-radius: 7px; }
+    .chat-filter-tab { text-align: center; padding: 5px; font-size: 11.5px; border-radius: 5px; cursor: pointer; color: var(--muted); }
+    .chat-filter-tab.active { background: #fff; color: var(--navy); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .conv-items { flex: 1; overflow-y: auto; }
+    .conv-item { display: flex; gap: 10px; padding: 11px 12px; border-bottom: 1px solid #f1f5f9; cursor: pointer; align-items: center; }
+    .conv-item:hover { background: #f8fafc; }
+    .conv-item.active { background: #eef4ff; border-left: 3px solid var(--navy); }
+    .compose-fab { position: absolute; bottom: 14px; right: 14px; width: 40px; height: 40px; border-radius: 50%; background: var(--navy); color: #fff; border: none; cursor: pointer; font-size: 16px; box-shadow: var(--shadow-md); display: grid; place-items: center; }
+
+    .chat-main-col { display: flex; flex-direction: column; min-height: 0; background: #f8fafd; }
+    .chat-main-head { padding: 12px 18px; background: #fff; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+    .chat-thread { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .bubble-row { display: flex; gap: 8px; max-width: 78%; position: relative; }
+    .bubble-row.out { align-self: flex-end; flex-direction: row-reverse; }
+    .bubble { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 13px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 1px 2px rgba(0,0,0,0.03); position: relative; }
+    .bubble-row.out .bubble { background: #e8f1fc; border-color: #d4e3f8; }
+    .quote-box { border-left: 2.5px solid var(--navy); background: rgba(15,40,84,0.05); padding: 5px 8px; border-radius: 4px; font-size: 11px; color: #475569; margin-bottom: 6px; }
+    .bubble-actions { display: none; position: absolute; top: 4px; right: -26px; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 2px; box-shadow: var(--shadow-sm); z-index: 5; }
+    .bubble-row.out .bubble-actions { right: auto; left: -26px; }
+    .bubble-row:hover .bubble-actions { display: flex; flex-direction: column; }
+    .ctx-menu { position: absolute; top: 28px; right: 0; background: #fff; border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); width: 120px; z-index: 20; overflow: hidden; }
+    .ctx-item { padding: 7px 11px; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .ctx-item:hover { background: var(--navy-light); }
+
+    .chat-composer { background: #fff; border-top: 1px solid var(--border); padding: 10px 16px; }
+    .composer-banner { background: #eef4ff; border-left: 3px solid var(--navy); padding: 5px 10px; font-size: 11.5px; margin-bottom: 6px; display: flex; justify-content: space-between; border-radius: 4px; }
+    .chat-composer textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; font-size: 12.5px; resize: none; outline: none; height: 54px; }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--muted); }
+
+    .chat-info-col { border-left: 1px solid var(--border); background: #fff; padding: 16px; overflow-y: auto; }
+    .info-avatar { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 18px; margin: 0 auto 8px; }
+    .starred-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 10px; font-size: 11.5px; margin-top: 6px; }
+
+    /* Nifty Theme Kanban Board & Artifact */
+    .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
+    .column { background: #f4f7fb; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px; min-height: 420px; transition: background 0.15s, border-color 0.15s; }
+    .column.drag-over { background: #e6faf4; border: 2px dashed #00ba88; }
+    .col-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 2px solid transparent; }
+    .col-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text); }
+    .col-dot { width: 9px; height: 9px; border-radius: 50%; }
+    .col-count { background: #e2e8f0; color: #475569; font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+    .card { background: #fff; border: 1px solid #e4eaf2; border-radius: 12px; padding: 14px; margin-bottom: 10px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); cursor: grab; transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s; }
+    .card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08); border-color: #cbd5e1; }
+    .card:active { cursor: grabbing; }
+    .card.dragging { opacity: 0.45; transform: scale(0.98); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .prio-pill { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
+    .prio-high { background: #fee2e2; color: #b91c1c; }
+    .prio-normal { background: #eef2ff; color: #4338ca; }
+    .prio-low { background: #f1f5f9; color: #475569; }
+    .card-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: 1px solid #f1f5f9; font-size: 11px; color: var(--muted); }
+    .artifact-hero { background: linear-gradient(120deg, #0f2854, #1b4388); color: #fff; border-radius: 12px; padding: 20px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }
+
+    /* Gantt & Workload (AFISOL Navy Theme) */
+    .ai-banner { background: linear-gradient(120deg, #19356b, #23478c); color: #fff; border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .gantt-wrap { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-sm); }
+    .gantt-head, .gantt-row { display: grid; grid-template-columns: 230px repeat(14, 1fr); align-items: center; border-bottom: 1px solid #f1f5f9; }
+    .gantt-head { background: #f8fafc; font-size: 11px; color: var(--muted); }
+    .gantt-head > div { padding: 9px 4px; text-align: center; border-left: 1px solid #f1f5f9; }
+    .gantt-head > div:first-child { text-align: left; padding-left: 14px; border-left: none; }
+    .gantt-task-cell { padding: 10px 14px; font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .gantt-track { grid-column: 2 / span 14; position: relative; height: 38px; display: grid; grid-template-columns: repeat(14, 1fr); align-items: center; background-image: linear-gradient(to right, #f1f5f9 1px, transparent 1px); background-size: calc(100% / 14) 100%; }
+    .gantt-bar { height: 24px; border-radius: 999px; color: #fff; font-size: 11px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; z-index: 2; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    .gantt-today { position: absolute; top: 0; bottom: 0; left: calc(100% / 14 * 3.5); width: 2px; background: #ef4444; z-index: 1; opacity: 0.7; }
+    .wl-row { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; box-shadow: var(--shadow-sm); }
+    .wl-bar-bg { height: 10px; background: #f1f5f9; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+    .wl-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
+    .wl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .wl-chip { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px; }
+
+    /* Modals */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15,40,84,0.45); display: none; align-items: center; justify-content: center; z-index: 50; }
+    .modal-backdrop.show { display: flex; }
+    .modal { background: #fff; border-radius: 12px; padding: 22px; width: 460px; max-width: 92vw; box-shadow: var(--shadow-md); }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: var(--text); margin-bottom: 4px; }
+    .field input, .field select, .field textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 7px; padding: 8px 10px; font-size: 12.5px; outline: none; }
+    .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 12px; display: none; z-index: 60; }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="brand-logo">A</div><span>AFISOL · HiveP</span></div>
+    <div class="search-box"><input id="globalSearch" type="text" placeholder="Type for search..." oninput="renderMain()" /></div>
+    <div class="top-actions">
+      <div class="fb-icon-btn" title="Chats" onclick="switchView('chat')">
+        <svg class="icon" style="width:16px;height:16px;" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="fb-badge" id="chatCountBadge">0</span>
+      </div>
+      <div class="fb-icon-btn" title="Messages" onclick="switchView('chat')">
+        <svg class="icon" style="width:16px;height:16px;" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span class="fb-badge" id="msgCountBadge">0</span>
+      </div>
+      <div class="role-pill" onclick="openLoginModal()">
+        <div class="avatar" id="userAvatar" style="background:#1882ff">J</div>
+        <span id="userLabel">Jake (DEVELOPER)</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="rail">
+      <div class="sidebar-profile">
+        <div class="sidebar-avatar" id="sideAvatar" style="background:#0f2854">J</div>
+        <div id="sideName" style="font-size:13px;">Jake</div>
+        <div id="sideRole" style="font-size:11px;color:var(--muted);">Developer</div>
+      </div>
+      <div style="font-size:10px;color:#94a3b8;letter-spacing:0.06em;padding:6px 11px 4px;">NAVIGATION</div>
+      <div class="rail-item" data-view="tasks" onclick="switchView('tasks')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Tasks</span><span>›</span>
+      </div>
+      <div class="rail-item" data-view="board" onclick="switchView('board')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>Board</span><span>›</span>
+      </div>
+      <div class="rail-item" data-view="gantt" onclick="switchView('gantt')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>Gantt Timeline</span><span>›</span>
+      </div>
+      <div class="rail-item" data-view="workload" onclick="switchView('workload')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Workload</span><span>›</span>
+      </div>
+      <div class="rail-item" data-view="summary" onclick="switchView('summary')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>Launch Plan</span><span>›</span>
+      </div>
+      <div class="rail-item" data-view="sales" onclick="switchView('sales')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Sales Q&amp;A</span><span>›</span>
+      </div>
+
+      <div class="rail-item active" data-view="chat" onclick="switchView('chat')">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Chat</span><span>▾</span>
+      </div>
+      <div class="sub-menu">
+        <div class="sub-item active" data-view="chat" onclick="switchView('chat')">Chat</div>
+        <div class="sub-item" data-view="agents" onclick="switchView('agents')">AI Agent</div>
+        <div class="sub-item" data-view="keys" onclick="switchView('keys')">Access Keys</div>
+        <div class="sub-item" data-view="report" onclick="switchView('report')">Chat Report View</div>
+      </div>
+
+      <div class="rail-spacer"></div>
+      <div class="rail-item" onclick="openLoginModal()">
+        <span class="nav-label"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Switch User</span>
+      </div>
+    </nav>
+
+    <main class="workspace">
+      <div class="ws-body flush" id="wsBody"></div>
+    </main>
+  </div>
+
+  <!-- Create Chat Modal (Image 10) -->
+  <div class="modal-backdrop" id="createChatModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <span style="font-size:16px;">Create chat</span>
+        <button class="btn btn-sm" onclick="closeModal('createChatModal')">✕</button>
+      </div>
+      <div class="chat-filter-tabs" style="grid-template-columns:1fr 1fr;margin-bottom:10px;">
+        <div class="chat-filter-tab active" id="ccTabEmp" onclick="setCreateChatTab('Employee')">Employee</div>
+        <div class="chat-filter-tab" id="ccTabAg" onclick="setCreateChatTab('AI Agent')">AI Agent</div>
+      </div>
+      <div id="ccSelectedChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div>
+      <div id="ccCandidateList" style="max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" onclick="closeModal('createChatModal')">Cancel</button>
+        <button class="btn btn-primary" onclick="startNewChat()">Start chat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add/Edit AI Agent Modal (Images 5 & 6) -->
+  <div class="modal-backdrop" id="agentModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <span id="agentModalTitle" style="font-size:16px;">Add Agent</span>
+        <button class="btn btn-sm" onclick="closeModal('agentModal')">✕</button>
+      </div>
+      <input type="hidden" id="agEditId" />
+      <div class="field"><label>Name</label><input id="agName" type="text" placeholder="e.g. QA Assistant" /></div>
+      <div class="field"><label>Type</label>
+        <select id="agType"><option>Individual</option><option>Employee Delegate</option><option>System Agent</option></select>
+      </div>
+      <div class="field"><label>Description</label><input id="agDesc" type="text" placeholder="What this agent does..." /></div>
+      <div class="field"><label>Provider</label><input id="agProvider" type="text" value="AFISOL AI" /></div>
+      <div class="field"><label>Endpoint URL</label><input id="agUrl" type="text" placeholder="https://example.com/api" /></div>
+      <div class="field"><label>Status</label>
+        <select id="agStatus"><option value="1">Active</option><option value="0">Inactive</option></select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" onclick="closeModal('agentModal')">Cancel</button>
+        <button class="btn btn-primary" onclick="saveAgent()">Save Agent</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Agent Confirm Modal (Image 7) -->
+  <div class="modal-backdrop" id="deleteAgentModal">
+    <div class="modal" style="width:380px;">
+      <div style="font-size:16px;margin-bottom:10px;">Delete Agent</div>
+      <p id="delAgentText" style="font-size:12.5px;color:var(--muted);margin-bottom:18px;"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" onclick="closeModal('deleteAgentModal')">Cancel</button>
+        <button class="btn btn-danger" onclick="confirmDeleteAgent()">Delete Agent</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Agent Access Key Modal (Image 8) -->
+  <div class="modal-backdrop" id="keyModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <span style="font-size:16px;">Create Agent Access Key</span>
+        <button class="btn btn-sm" onclick="closeModal('keyModal')">✕</button>
+      </div>
+      <div class="field"><label>AI Agent *</label><select id="keyAgentSelect"></select></div>
+      <div class="field"><label>Key Name *</label><input id="keyName" type="text" placeholder="e.g. BA Spec Sync Key" /></div>
+      <div class="field"><label>Expiration Date *</label><input id="keyExpires" type="date" value="2027-01-25" /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" onclick="closeModal('keyModal')">Cancel</button>
+        <button class="btn btn-primary" onclick="generateAccessKey()">Generate Key</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login Modal -->
+  <div class="modal-backdrop" id="loginModal">
+    <div class="modal" style="width:420px;">
+      <div style="font-size:16px;margin-bottom:10px;">Sign In to AFISOL HiveP</div>
+      <div id="loginUserList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let authToken = localStorage.getItem('hivep_token') || '';
+    let currentUser = null;
+    let currentView = 'chat';
+    let state = { tasks: [], questions: [], agents: [], conversations: [], chatMessages: [], accessKeys: [], artifact: null, runs: [] };
+    let allUsers = [];
+    let activeConvId = 'c_1';
+    let chatFilter = 'All';
+    let activeCtxMsgId = null;
+    let replyDraft = null;
+    let forwardDraft = null;
+    let selectedAttachNames = [];
+    let selectedAttachFiles = [];
+    let ccTab = 'Employee';
+    let ccSelected = [];
+    let pendingDeleteAgentId = null;
+    let reportTranscriptId = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('show'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+
+    async function api(url, opts = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const res = await fetch(url, { ...opts, headers });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    async function loginAs(email) {
+      const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password: 'demo' }) });
+      authToken = res.token;
+      currentUser = res.user;
+      localStorage.setItem('hivep_token', authToken);
+      document.getElementById('userLabel').textContent = `${currentUser.full_name} (${currentUser.role.toUpperCase()})`;
+      document.getElementById('userAvatar').textContent = currentUser.full_name[0];
+      document.getElementById('userAvatar').style.background = currentUser.color;
+      document.getElementById('sideAvatar').textContent = currentUser.full_name[0];
+      document.getElementById('sideAvatar').style.background = currentUser.color;
+      document.getElementById('sideName').textContent = currentUser.full_name;
+      document.getElementById('sideRole').textContent = currentUser.role.toUpperCase();
+      closeModal('loginModal');
+      showToast(`Signed in as ${currentUser.full_name}`);
+      await loadState();
+    }
+
+    async function openLoginModal() {
+      const { users } = await api('/api/users');
+      allUsers = users;
+      document.getElementById('loginUserList').innerHTML = users.map(u => `
+        <button class="btn" style="text-align:left;padding:10px;" onclick="loginAs('${u.email}')">
+          ${u.full_name} — ${u.role.toUpperCase()} (${u.email})
+        </button>`).join('');
+      openModal('loginModal');
+    }
+
+    async function loadState() {
+      state = await api('/api/state');
+      document.getElementById('chatCountBadge').textContent = state.conversations.length;
+      document.getElementById('msgCountBadge').textContent = state.chatMessages.length;
+      if (!state.conversations.some(c => c.id === activeConvId) && state.conversations.length) {
+        activeConvId = state.conversations[0].id;
+      }
+      renderMain();
+    }
+
+    function switchView(v) {
+      currentView = v;
+      reportTranscriptId = null;
+      document.querySelectorAll('.rail-item, .sub-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.view === v);
+      });
+      const body = document.getElementById('wsBody');
+      body.classList.toggle('flush', v === 'chat');
+      renderMain();
+    }
+
+    // Chat Functions
+    function selectConv(id) { activeConvId = id; activeCtxMsgId = null; renderMain(); }
+    function setChatFilter(f) { chatFilter = f; renderMain(); }
+    function toggleCtx(id) { activeCtxMsgId = activeCtxMsgId === id ? null : id; renderMain(); }
+
+    function startReply(id) {
+      const m = state.chatMessages.find(x => x.id === id);
+      replyDraft = `${m.sender_name}: ${m.content}`;
+      forwardDraft = null;
+      activeCtxMsgId = null;
+      renderMain();
+    }
+
+    function startForward(id) {
+      const m = state.chatMessages.find(x => x.id === id);
+      forwardDraft = `${m.sender_name}: ${m.content}`;
+      replyDraft = null;
+      activeCtxMsgId = null;
+      renderMain();
+    }
+
+    async function toggleStar(id) {
+      activeCtxMsgId = null;
+      await api(`/api/chat-messages/${id}/star`, { method: 'POST' });
+      await loadState();
+    }
+
+    async function deleteMessage(id) {
+      activeCtxMsgId = null;
+      if (!confirm('Delete this message?')) return;
+      await api(`/api/chat-messages/${id}`, { method: 'DELETE' });
+      showToast('Message deleted');
+      await loadState();
+    }
+
+    async function clearChat(convId) {
+      if (!convId || !confirm('Clear all messages in this chat?')) return;
+      await api(`/api/conversations/${convId}/messages`, { method: 'DELETE' });
+      showToast('Chat cleared');
+      await loadState();
+    }
+
+    async function deleteConversation(convId) {
+      if (!convId || !confirm('Delete this entire conversation?')) return;
+      await api(`/api/conversations/${convId}`, { method: 'DELETE' });
+      showToast('Conversation deleted');
+      await loadState();
+    }
+
+    function handleFileAttach(input) {
+      const files = Array.from(input.files || []);
+      selectedAttachNames = files.map(f => f.name);
+      selectedAttachFiles = [];
+      for (const file of files) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          selectedAttachFiles.push({ name: file.name, type: file.type, size: file.size, base64: reader.result });
+        };
+        reader.readAsDataURL(file);
+      }
+      renderMain();
+    }
+
+    async function sendChatMsg() {
+      const ta = document.getElementById('chatMsgInput');
+      const content = ta.value.trim() || (selectedAttachNames.length ? 'Please analyse the attached file(s).' : '');
+      if (!content) return;
+      ta.value = '';
+      await api(`/api/conversations/${activeConvId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ content, reply_to_text: replyDraft, forwarded_from: forwardDraft, attachments: selectedAttachNames, attachmentFiles: selectedAttachFiles })
+      });
+      replyDraft = null; forwardDraft = null; selectedAttachNames = []; selectedAttachFiles = [];
+      await loadState();
+    }
+
+    // Create Chat Modal
+    function openCreateChat() {
+      ccSelected = [];
+      ccTab = 'Employee';
+      openModal('createChatModal');
+      renderCreateChatModal();
+    }
+    function setCreateChatTab(t) { ccTab = t; renderCreateChatModal(); }
+    function toggleParticipant(name, role, type, color) {
+      const idx = ccSelected.findIndex(x => x.name === name);
+      if (idx >= 0) ccSelected.splice(idx, 1);
+      else ccSelected.push({ name, role, type, initials: name.slice(0, 2).toUpperCase(), color });
+      renderCreateChatModal();
+    }
+    function renderCreateChatModal() {
+      document.getElementById('ccTabEmp').classList.toggle('active', ccTab === 'Employee');
+      document.getElementById('ccTabAg').classList.toggle('active', ccTab === 'AI Agent');
+      document.getElementById('ccSelectedChips').innerHTML = ccSelected.map(s =>
+        `<span class="status-pill pill-blue" style="cursor:pointer" onclick="toggleParticipant('${s.name}')">${s.name} ✕</span>`
+      ).join('');
+      const list = ccTab === 'Employee'
+        ? allUsers.filter(u => u.id !== currentUser?.id).map(u => ({ name: u.full_name, role: u.role, type: 'Employee', color: u.color }))
+        : state.agents.map(a => ({ name: a.name, role: 'AI Agent', type: 'AI Agent', color: '#0f2854' }));
+      document.getElementById('ccCandidateList').innerHTML = list.map(item => {
+        const picked = ccSelected.some(x => x.name === item.name);
+        return `<div class="conv-item" onclick="toggleParticipant('${item.name}','${item.role}','${item.type}','${item.color}')">
+          <div class="avatar" style="background:${item.color}">${item.name.slice(0,2).toUpperCase()}</div>
+          <div style="flex:1"><div>${item.name}</div><div style="font-size:11px;color:var(--muted)">${item.role}</div></div>
+          <span>${picked ? '✓' : ''}</span>
+        </div>`;
+      }).join('');
+    }
+    async function startNewChat() {
+      if (!ccSelected.length) return showToast('Select at least 1 participant');
+      const res = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ participants: ccSelected }) });
+      activeConvId = res.id;
+      closeModal('createChatModal');
+      await loadState();
+    }
+
+    // AI Agents CRUD
+    function openAgentModal(id = null) {
+      const a = id ? state.agents.find(x => x.id === id) : null;
+      document.getElementById('agentModalTitle').textContent = a ? 'Edit Agent' : 'Add Agent';
+      document.getElementById('agEditId').value = a ? a.id : '';
+      document.getElementById('agName').value = a ? a.name : '';
+      document.getElementById('agType').value = a ? a.agent_type : 'Individual';
+      document.getElementById('agDesc').value = a ? a.system_prompt : '';
+      document.getElementById('agProvider').value = a ? a.provider : 'AFISOL AI';
+      document.getElementById('agUrl').value = a ? a.endpoint_url : '';
+      document.getElementById('agStatus').value = a ? String(a.is_enabled) : '1';
+      openModal('agentModal');
+    }
+    async function saveAgent() {
+      const id = document.getElementById('agEditId').value;
+      const body = {
+        name: document.getElementById('agName').value,
+        agent_type: document.getElementById('agType').value,
+        system_prompt: document.getElementById('agDesc').value,
+        provider: document.getElementById('agProvider').value,
+        endpoint_url: document.getElementById('agUrl').value,
+        is_enabled: document.getElementById('agStatus').value === '1'
+      };
+      if (id) await api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+      closeModal('agentModal');
+      await loadState();
+    }
+    function openDeleteAgent(id, name) {
+      pendingDeleteAgentId = id;
+      document.getElementById('delAgentText').textContent = `Are you sure you want to delete "${name}"? This action cannot be undone.`;
+      openModal('deleteAgentModal');
+    }
+    async function confirmDeleteAgent() {
+      await api(`/api/agents/${pendingDeleteAgentId}`, { method: 'DELETE' });
+      closeModal('deleteAgentModal');
+      await loadState();
+    }
+
+    // Access Keys CRUD
+    function openKeyModal() {
+      document.getElementById('keyAgentSelect').innerHTML = state.agents.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+      document.getElementById('keyName').value = '';
+      openModal('keyModal');
+    }
+    async function generateAccessKey() {
+      const agent_id = document.getElementById('keyAgentSelect').value;
+      const key_name = document.getElementById('keyName').value.trim();
+      const expires_at = document.getElementById('keyExpires').value;
+      if (!key_name) return showToast('Enter a key name');
+      await api('/api/access-keys', { method: 'POST', body: JSON.stringify({ agent_id, key_name, expires_at }) });
+      closeModal('keyModal');
+      await loadState();
+    }
+    async function revokeKey(id) { await api(`/api/access-keys/${id}/revoke`, { method: 'POST' }); await loadState(); }
+    async function deleteKey(id) { await api(`/api/access-keys/${id}`, { method: 'DELETE' }); await loadState(); }
+
+    // Drag & Drop Kanban Handlers
+    let draggedTaskId = null;
+    function onDragStart(e, id) {
+      draggedTaskId = id;
+      e.dataTransfer.setData('text/plain', id);
+      e.dataTransfer.effectAllowed = 'move';
+      setTimeout(() => e.target.classList.add('dragging'), 0);
+    }
+    function onDragEnd(e) {
+      e.target.classList.remove('dragging');
+      document.querySelectorAll('.column').forEach(col => col.classList.remove('drag-over'));
+    }
+    function onDragOver(e) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      e.currentTarget.classList.add('drag-over');
+    }
+    function onDragLeave(e) {
+      if (!e.currentTarget.contains(e.relatedTarget)) {
+        e.currentTarget.classList.remove('drag-over');
+      }
+    }
+    async function onDropTask(e, newStatus) {
+      e.preventDefault();
+      e.currentTarget.classList.remove('drag-over');
+      const id = e.dataTransfer.getData('text/plain') || draggedTaskId;
+      draggedTaskId = null;
+      if (!id) return;
+      const task = state.tasks.find(t => t.id === id);
+      if (!task || task.status === newStatus) return;
+      await updateTaskStatus(id, newStatus);
+      showToast(`Moved "${task.title}" → ${newStatus.replace('_', ' ')}`);
+    }
+
+    // Tasks & Sales Q&A
+    async function updateTaskStatus(id, status) {
+      const res = await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      if (res.chained_count > 0) showToast(`Event chained to ${res.chained_count} agent(s)!`);
+      await loadState();
+    }
+    async function shiftTask(id, deltaStart, deltaDur) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      const start_day = Math.max(1, Math.min(12, (t.start_day || 1) + deltaStart));
+      const duration_days = Math.max(1, Math.min(10, (t.duration_days || 3) + deltaDur));
+      await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ start_day, duration_days }) });
+      await loadState();
+    }
+    async function reassignTask(id, assignee_id) {
+      await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ assignee_id }) });
+      await loadState();
+    }
+    async function runAiOptimize() {
+      const res = await api('/api/ai/optimize-schedule', { method: 'POST' });
+      showToast(res.summary);
+      await loadState();
+    }
+    async function answerQuestion(id) {
+      const ans = prompt(`Answer for ${id}:`);
+      if (!ans) return;
+      await api(`/api/sales-questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ answer_text: ans }) });
+      await loadState();
+    }
+
+    function renderMain() {
+      const body = document.getElementById('wsBody');
+
+      if (currentView === 'chat') {
+        const q = (document.getElementById('chatSearchInput')?.value || '').toLowerCase();
+        const convs = state.conversations.filter(c => {
+          if (chatFilter === 'Employees' && c.chat_type !== 'Employee to Employee') return false;
+          if (chatFilter === 'AI Agents' && c.chat_type === 'Employee to Employee') return false;
+          return c.title.toLowerCase().includes(q);
+        });
+        const activeConv = state.conversations.find(c => c.id === activeConvId) || state.conversations[0];
+        const msgs = state.chatMessages.filter(m => m.conversation_id === activeConv?.id);
+        const starred = msgs.filter(m => m.is_starred);
+        const participants = activeConv ? JSON.parse(activeConv.participants_json) : [];
+
+        body.innerHTML = `<div class="chat-shell">
+          <div class="chat-list-col">
+            <div class="chat-list-top">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span>Messages</span><span class="status-pill pill-blue">${state.conversations.length}</span></div>
+              <input id="chatSearchInput" class="chat-search" placeholder="Search messages, people, agents" value="${q}" oninput="renderMain()" />
+              <div class="chat-filter-tabs">
+                <div class="chat-filter-tab ${chatFilter==='All'?'active':''}" onclick="setChatFilter('All')">All</div>
+                <div class="chat-filter-tab ${chatFilter==='Employees'?'active':''}" onclick="setChatFilter('Employees')">Employees</div>
+                <div class="chat-filter-tab ${chatFilter==='AI Agents'?'active':''}" onclick="setChatFilter('AI Agents')">AI Agents</div>
+              </div>
+            </div>
+            <div class="conv-items">
+              ${convs.map(c => {
+                const last = state.chatMessages.filter(m => m.conversation_id === c.id).slice(-1)[0];
+                return `<div class="conv-item ${c.id===activeConv?.id?'active':''}" onclick="selectConv('${c.id}')">
+                  <div class="avatar" style="background:${c.chat_type==='Employee to Employee'?'#1882ff':'#0f2854'}">${c.title.slice(0,2).toUpperCase()}</div>
+                  <div style="flex:1;min-width:0;">
+                    <div style="display:flex;justify-content:space-between;"><span>${c.title}</span><span style="font-size:10.5px;color:var(--muted)">${last?.created_at || ''}</span></div>
+                    <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${last?.content || c.subtitle}</div>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+            <button class="compose-fab" title="Create Chat" onclick="openCreateChat()">✎</button>
+          </div>
+
+          <div class="chat-main-col">
+            <div class="chat-main-head" style="justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="avatar" style="background:#0f2854">${activeConv?.title.slice(0,2).toUpperCase() || 'CH'}</div>
+                <div><div>${activeConv?.title || ''}</div><div style="font-size:11px;color:var(--muted)">${activeConv?.subtitle || ''}</div></div>
+              </div>
+              ${activeConv ? `<div style="display:flex;gap:6px;">
+                <button class="btn btn-sm" onclick="clearChat('${activeConv.id}')">Clear Chat</button>
+                <button class="btn btn-sm" style="color:var(--red)" onclick="deleteConversation('${activeConv.id}')">Delete Chat</button>
+              </div>` : ''}
+            </div>
+            <div class="chat-thread">
+              ${msgs.map(m => {
+                const atts = JSON.parse(m.attachments_json || '[]');
+                const isOut = m.sender_name === currentUser?.full_name;
+                return `<div class="bubble-row ${isOut?'out':''}">
+                  <div class="avatar" style="background:${m.sender_color}">${m.sender_initials}</div>
+                  <div class="bubble">
+                    ${m.forwarded_from ? `<div class="quote-box">↪ Forwarded from ${m.forwarded_from}</div>` : ''}
+                    ${m.reply_to_text ? `<div class="quote-box">↩ Reply to ${m.reply_to_text}</div>` : ''}
+                    <div>${m.content.replace(/\n/g, '<br/>')}</div>
+                    ${atts.length ? `<div style="margin-top:4px;font-size:11px;color:var(--navy);">📎 ${atts.join(', ')}</div>` : ''}
+                    <div style="font-size:10px;color:var(--muted);margin-top:4px;">${m.created_at} ${m.is_starred ? '⭐' : ''}</div>
+                    <div class="bubble-actions">
+                      <button class="btn btn-sm" style="border:none;padding:2px 6px;" onclick="toggleCtx('${m.id}')">⋮</button>
+                    </div>
+                    ${activeCtxMsgId === m.id ? `<div class="ctx-menu">
+                      <div class="ctx-item" onclick="startReply('${m.id}')">Reply</div>
+                      <div class="ctx-item" onclick="startForward('${m.id}')">Forward</div>
+                      <div class="ctx-item" onclick="toggleStar('${m.id}')">${m.is_starred ? 'Unstar' : 'Star'}</div>
+                      <div class="ctx-item" style="color:var(--red)" onclick="deleteMessage('${m.id}')">Delete</div>
+                    </div>` : ''}
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+            <div class="chat-composer">
+              ${replyDraft ? `<div class="composer-banner"><span>Replying to: ${replyDraft}</span><span style="cursor:pointer" onclick="replyDraft=null;renderMain()">✕</span></div>` : ''}
+              ${forwardDraft ? `<div class="composer-banner"><span>Forwarding: ${forwardDraft}</span><span style="cursor:pointer" onclick="forwardDraft=null;renderMain()">✕</span></div>` : ''}
+              <textarea id="chatMsgInput" placeholder="Write a message..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMsg();}"></textarea>
+              <div class="composer-bar">
+                <div style="display:flex;align-items:center;gap:6px;"><svg class="icon" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach files: <input type="file" multiple onchange="handleFileAttach(this)" style="font-size:11px;" /> ${selectedAttachNames.length ? selectedAttachNames.join(', ') : ''}</div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span>Enter to send · Shift + Enter for new line</span>
+                  <button class="btn btn-primary btn-sm" onclick="sendChatMsg()">Send</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="chat-info-col">
+            <div style="text-align:center;padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:14px;">
+              <div class="info-avatar" style="background:#0f2854">${activeConv?.title.slice(0,2).toUpperCase() || 'CH'}</div>
+              <div>${activeConv?.title || ''}</div>
+              <div style="font-size:11.5px;color:var(--muted)">${activeConv?.subtitle || ''}</div>
+            </div>
+            <div style="font-size:12.5px;margin-bottom:6px;">Conversation details</div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:10px;">
+              Participants:<br/>${participants.map(p => `${p.name} (${p.role})`).join('<br/>')}
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:16px;">History category:<br/><span style="color:var(--text)">${activeConv?.chat_type || ''}</span></div>
+            <div style="font-size:12.5px;margin-bottom:6px;">Starred messages</div>
+            ${starred.length ? starred.map(s => `<div class="starred-box">⭐ ${s.sender_name}: ${s.content}</div>`).join('') : '<div style="font-size:11.5px;color:var(--muted);">No starred messages yet.</div>'}
+          </div>
+        </div>`;
+      } else if (currentView === 'agents') {
+        body.innerHTML = `<div class="page-head"><h2>AI Agents</h2><button class="btn-white" onclick="openAgentModal()">+ Add Agent</button></div>
+          <table class="data-table"><thead><tr><th>Name</th><th>Type</th><th>Owner</th><th>Description</th><th>Provider</th><th>Endpoint URL</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${state.agents.map(a => `<tr>
+            <td><span class="code-link">${a.name}</span></td><td>${a.agent_type}</td><td>${a.owner_name}</td><td>${a.system_prompt}</td><td>${a.provider}</td><td style="color:var(--muted)">${a.endpoint_url}</td>
+            <td><span class="${a.is_enabled?'status-text-active':''}">${a.is_enabled?'Active':'Inactive'}</span></td>
+            <td style="white-space:nowrap;"><button class="btn btn-sm" onclick="openAgentModal('${a.id}')">Edit</button> <button class="btn btn-sm" style="color:var(--red)" onclick="openDeleteAgent('${a.id}','${a.name}')">Delete</button></td>
+          </tr>`).join('')}</tbody></table>`;
+      } else if (currentView === 'keys') {
+        body.innerHTML = `<div class="page-head"><h2>Agent Access Keys</h2><button class="btn-white" onclick="openKeyModal()">+ Add Access Key</button></div>
+          <table class="data-table"><thead><tr><th>Key Name</th><th>Agent</th><th>Created</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${state.accessKeys.map(k => `<tr>
+            <td><div class="code-link">${k.key_name}</div><div class="code-chip">${k.token_preview}</div></td>
+            <td><div>${k.agent_name}</div><div style="font-size:11px;color:var(--muted)">${k.agent_desc}</div></td>
+            <td>${k.created_at}</td><td>${k.expires_at}</td>
+            <td><span class="${k.status==='Active'?'status-text-active':''}">${k.status}</span></td>
+            <td style="white-space:nowrap;"><button class="btn btn-sm" onclick="revokeKey('${k.id}')">Revoke</button> <button class="btn btn-sm" style="color:var(--red)" onclick="deleteKey('${k.id}')">Delete</button></td>
+          </tr>`).join('')}</tbody></table>`;
+      } else if (currentView === 'report') {
+        if (reportTranscriptId) {
+          const c = state.conversations.find(x => x.id === reportTranscriptId);
+          const msgs = state.chatMessages.filter(m => m.conversation_id === reportTranscriptId);
+          body.innerHTML = `<div class="panel" style="display:flex;justify-content:space-between;align-items:center;">
+            <span>Transcript: ${c?.title} (${c?.chat_type})</span>
+            <button class="btn" onclick="reportTranscriptId=null;renderMain()">Back to all conversations</button></div>
+            <div class="panel">${msgs.map(m => `<div style="padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:${m.is_outgoing?'#e8f1fc':'#fff'}">
+              <div style="font-size:11.5px;color:var(--muted)">${m.sender_name} · ${m.created_at}</div>
+              <div>${m.content}</div></div>`).join('')}</div>`;
+        } else {
+          const fType = document.getElementById('repType')?.value || '';
+          const fKw = (document.getElementById('repKw')?.value || '').toLowerCase();
+          const rows = state.conversations.filter(c => (!fType || c.chat_type === fType) && (!fKw || c.title.toLowerCase().includes(fKw)));
+          body.innerHTML = `<div class="page-head"><h2>Chat Report</h2></div>
+            <div class="panel" style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;">
+              <div class="field" style="margin:0"><label>Chat type</label><select id="repType" onchange="renderMain()"><option value="">All types</option><option ${fType==='Employee to Employee'?'selected':''}>Employee to Employee</option><option ${fType==='Employee to AI Agent'?'selected':''}>Employee to AI Agent</option><option ${fType==='AI Agent to AI Agent'?'selected':''}>AI Agent to AI Agent</option></select></div>
+              <div class="field" style="margin:0"><label>Keyword</label><input id="repKw" type="text" placeholder="Search participant or topic..." value="${fKw}" oninput="renderMain()" /></div>
+              <button class="btn btn-primary" onclick="renderMain()">Filter</button>
+            </div>
+            <table class="data-table"><thead><tr><th>Participants</th><th>Chat type</th><th>Last activity</th><th>Last message</th></tr></thead>
+            <tbody>${rows.map(c => {
+              const last = state.chatMessages.filter(m => m.conversation_id === c.id).slice(-1)[0];
+              return `<tr style="cursor:pointer" onclick="reportTranscriptId='${c.id}';renderMain()">
+                <td>${c.title}</td><td><span class="status-pill pill-blue">${c.chat_type}</span></td><td>${last?.created_at || '-'}</td><td style="color:var(--muted)">${last?.content || '-'}</td>
+              </tr>`;
+            }).join('')}</tbody></table>`;
+        }
+      } else if (currentView === 'gantt') {
+        const days = Array.from({ length: 14 }, (_, i) => `Dec ${i + 1}`);
+        body.innerHTML = `
+          <div class="ai-banner">
+            <div>
+              <div style="font-size:14px;">AI-Assisted Gantt &amp; Timeline</div>
+              <div style="font-size:12px;opacity:.88;">Red line marks Today (Dec 4). Shift task dates or let AI rebalance overloaded sprints.</div>
+            </div>
+            <button class="btn" style="background:#fff;color:#19356b;border:none;" onclick="runAiOptimize()">AI Optimize Timeline</button>
+          </div>
+          <div class="gantt-wrap">
+            <div class="gantt-head"><div>Task &amp; Owner</div>${days.map(d => `<div>${d}</div>`).join('')}</div>
+            ${state.tasks.map(t => {
+              const start = Math.max(1, Math.min(14, t.start_day || 1));
+              const span = Math.max(1, Math.min(15 - start, t.duration_days || 3));
+              const barColor = t.status === 'done' ? 'var(--accent)' : t.status === 'in_progress' ? 'var(--blue)' : '#64748b';
+              return `<div class="gantt-row">
+                <div class="gantt-task-cell">
+                  <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.title}</div>
+                  <span class="status-pill pill-blue">${t.assignee_name || '-'}</span>
+                </div>
+                <div class="gantt-track">
+                  <div class="gantt-today"></div>
+                  <div class="gantt-bar" style="grid-column:${start} / span ${span};background:${barColor};">
+                    <span style="cursor:pointer" onclick="shiftTask('${t.id}',-1,0)" title="Shift earlier">◀</span>
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.estimated_hours || 8}h</span>
+                    <span style="cursor:pointer" onclick="shiftTask('${t.id}',1,0)" title="Shift later">▶</span>
+                  </div>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+      } else if (currentView === 'workload') {
+        const capacity = 40;
+        const memberRows = allUsers.map(u => {
+          const assigned = state.tasks.filter(t => t.assignee_id === u.id && t.status !== 'done');
+          const hours = assigned.reduce((sum, t) => sum + (t.estimated_hours || 8), 0);
+          const pct = Math.min(100, Math.round((hours / capacity) * 100));
+          const barColor = hours > 40 ? 'var(--red)' : hours >= 30 ? 'var(--amber)' : 'var(--accent)';
+          const badge = hours > 40 ? 'Overloaded' : hours >= 30 ? 'Near Capacity' : 'Balanced';
+          return { u, assigned, hours, pct, barColor, badge };
+        });
+        const overloadedCount = memberRows.filter(r => r.hours > 40).length;
+        body.innerHTML = `
+          <div class="ai-banner">
+            <div>
+              <div style="font-size:14px;">AI-Assisted Team Workload (40h / Week Capacity)</div>
+              <div style="font-size:12px;opacity:.88;">${overloadedCount > 0 ? `${overloadedCount} team member(s) exceed 40h/week. Click AI Rebalance to redistribute open tasks.` : 'All team members are balanced within 40h/week capacity.'}</div>
+            </div>
+            <button class="btn" style="background:#fff;color:#19356b;border:none;" onclick="runAiOptimize()">AI Rebalance Workload</button>
+          </div>
+          ${memberRows.map(r => `
+            <div class="wl-row">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <div class="avatar" style="background:${r.u.color}">${r.u.full_name[0]}</div>
+                  <div><div>${r.u.full_name}</div><div style="font-size:11px;color:var(--muted)">${r.u.role.toUpperCase()}</div></div>
+                </div>
+                <div style="text-align:right;">
+                  <span>${r.hours}h / ${capacity}h</span>
+                  <span class="status-pill" style="margin-left:8px;background:${r.hours>40?'#fee2e2':'#e6faf4'};color:${r.hours>40?'#b91c1c':'#008a64'};">${r.badge}</span>
+                </div>
+              </div>
+              <div class="wl-bar-bg"><div class="wl-bar-fill" style="width:${r.pct}%;background:${r.barColor};"></div></div>
+              <div class="wl-chips">
+                ${r.assigned.length ? r.assigned.map(t => `
+                  <div class="wl-chip">
+                    <span>${t.title} (${t.estimated_hours || 8}h)</span>
+                    <select class="btn btn-sm" style="padding:1px 4px;font-size:11px;" onchange="reassignTask('${t.id}', this.value)">
+                      ${allUsers.map(opt => `<option value="${opt.id}" ${opt.id===t.assignee_id?'selected':''}>${opt.full_name}</option>`).join('')}
+                    </select>
+                  </div>`).join('') : '<span style="font-size:11.5px;color:var(--muted)">No active tasks assigned</span>'}
+              </div>
+            </div>`).join('')}`;
+      } else if (currentView === 'tasks') {
+        body.innerHTML = `<div class="page-head"><h2>Atlas 2.0 Tasks</h2></div>
+          <table class="data-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due</th><th>Priority</th><th>Status</th></tr></thead>
+          <tbody>${state.tasks.map(t => `<tr><td><span class="code-link">${t.title}</span></td><td>${t.assignee_name}</td><td>${t.due_date}</td><td>${t.priority}</td>
+            <td><select class="btn btn-sm" onchange="updateTaskStatus('${t.id}', this.value)">
+              <option value="open" ${t.status==='open'?'selected':''}>Open</option>
+              <option value="in_progress" ${t.status==='in_progress'?'selected':''}>In Progress</option>
+              <option value="done" ${t.status==='done'?'selected':''}>Done</option>
+            </select></td></tr>`).join('')}</tbody></table>`;
+      } else if (currentView === 'board') {
+        const cols = [
+          { k: 'open', l: 'Open', dot: '#64748b', line: '#cbd5e1' },
+          { k: 'in_progress', l: 'In Progress', dot: '#2563eb', line: '#2563eb' },
+          { k: 'done', l: 'Done', dot: '#16a34a', line: '#16a34a' }
+        ];
+        body.innerHTML = `<div class="page-head"><h2>Kanban Board</h2><span style="font-size:12px;opacity:.85;">Drag and drop any task card to update status</span></div>
+          <div class="board">${cols.map(c => {
+            const colTasks = state.tasks.filter(t => t.status === c.k);
+            return `<div class="column" ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDropTask(event, '${c.k}')">
+              <div class="col-header" style="border-bottom-color:${c.line};">
+                <div class="col-title"><span class="col-dot" style="background:${c.dot};"></span><span>${c.l}</span></div>
+                <span class="col-count">${colTasks.length}</span>
+              </div>
+              ${colTasks.map(t => {
+                const prioCls = t.priority === 'High' ? 'prio-high' : t.priority === 'Low' ? 'prio-low' : 'prio-normal';
+                return `<div class="card" draggable="true" ondragstart="onDragStart(event, '${t.id}')" ondragend="onDragEnd(event)">
+                  <div class="card-top">
+                    <span class="prio-pill ${prioCls}">${t.priority}</span>
+                    <span style="font-size:11px;color:var(--muted);">⏱ ${t.estimated_hours || 8}h</span>
+                  </div>
+                  <div style="font-size:13px;line-height:1.4;color:var(--text);">${t.title}</div>
+                  <div class="card-footer">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <div class="avatar" style="width:20px;height:20px;font-size:9px;background:${t.assignee_color || '#19356b'}">${(t.assignee_name || 'U')[0]}</div>
+                      <span>${t.assignee_name || 'Unassigned'} · 📅 ${t.due_date}</span>
+                    </div>
+                    <select class="btn btn-sm" style="padding:2px 6px;font-size:11px;" onchange="updateTaskStatus('${t.id}', this.value)">
+                      <option value="open" ${t.status==='open'?'selected':''}>Open</option>
+                      <option value="in_progress" ${t.status==='in_progress'?'selected':''}>In Progress</option>
+                      <option value="done" ${t.status==='done'?'selected':''}>Done</option>
+                    </select>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>`;
+          }).join('')}</div>`;
+      } else if (currentView === 'summary') {
+        const art = state.artifact;
+        const c = art ? JSON.parse(art.content_json) : { done: 0, total: 0, pct: 0, workstreams: [] };
+        body.innerHTML = `<div class="artifact-hero"><div><div style="font-size:11px;opacity:.8">Reporting Agent · v${art?.version||1}</div><div style="font-size:19px;margin:4px 0">${art?.title||'Launch Plan'}</div><div>${c.done}/${c.total} tasks completed (${c.pct}%)</div></div><span class="status-pill pill-active">${art?.status||'On Track'}</span></div>`;
+      } else if (currentView === 'sales') {
+        body.innerHTML = `<div class="page-head"><h2>Sales Agent Q&amp;A</h2></div>` + state.questions.map(q => `<div class="panel">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span>${q.id} · ${q.client_account}</span><span class="status-pill ${q.status==='Answered'?'pill-active':'pill-inactive'}">${q.status}</span></div>
+          <div style="margin-bottom:8px;">${q.question_text}</div>
+          ${q.status==='Open' ? `<button class="btn btn-sm" onclick="answerQuestion('${q.id}')">Answer</button>` : `<span style="color:var(--green)">✓ ${q.answer_text}</span>`}
+        </div>`).join('');
+      }
+    }
+
+    (async function init() {
+      const { users } = await api('/api/users');
+      allUsers = users;
+      await loginAs('jake@hivep.dev');
+      await loadState();
+      const es = new EventSource('/api/events/stream');
+      es.onmessage = (e) => { if (JSON.parse(e.data).type === 'refresh') loadState(); };
+    })();
+  </script>
+</body>
+</html>

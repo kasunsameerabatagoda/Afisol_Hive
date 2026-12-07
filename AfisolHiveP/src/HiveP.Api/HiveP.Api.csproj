@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\HiveP.Application\HiveP.Application.csproj" />
+    <ProjectReference Include="..\HiveP.BLL\HiveP.BLL.csproj" />
+    <ProjectReference Include="..\HiveP.DAL\HiveP.DAL.csproj" />
+    <ProjectReference Include="..\HiveP.Infrastructure\HiveP.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>
