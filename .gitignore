@@ -19,6 +19,21 @@ database/backups/
 .env
 .env.*
 appsettings.Development.json
+appsettings.Production.json
+
+# Secrets & certificates (never commit)
+.hive_db_conn
+.hive_jwt_secret
+launch_fix.bat
+pgpass
+*.pfx
+*.pem
+*.key
+
+# Database dumps / backups (never commit - contain hashes & secrets)
+/*.dump
+/*.zip
+database/backups/
 *.user
 *.suo
 .DS_Store

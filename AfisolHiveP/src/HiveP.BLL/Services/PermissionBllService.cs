@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.Json;
 using HiveP.Application.DTOs;
 using HiveP.Application.Interfaces;
@@ -258,7 +259,14 @@ public sealed class PermissionBllService
         if (_dal is not null)
         {
             var auth = await _dal.GetUserAuthByEmailAsync(emailOrUsername.Trim(), ct);
-            if (auth is null || !_hasher.VerifyPassword(password, auth.PasswordHash))
+            if (auth is null)
+            {
+                // Constant-work dummy verification so unknown accounts take the
+                // same time as a wrong password (prevents user enumeration).
+                DummyVerify(password);
+                return null;
+            }
+            if (!_hasher.VerifyPassword(password, auth.PasswordHash))
                 return null;
 
             return new User
@@ -273,27 +281,46 @@ public sealed class PermissionBllService
         }
 
         var u = await _store.GetUserByEmailAsync(emailOrUsername.Trim(), ct);
-        if (u is null || u.IsAgent) return null;
+        if (u is null || u.IsAgent)
+        {
+            DummyVerify(password);
+            return null;
+        }
         return _hasher.VerifyPassword(password, u.PasswordHash) ? u : null;
+    }
+
+    private static readonly byte[] DummySalt = new byte[]
+    {
+        0x48, 0x69, 0x76, 0x65, 0x50, 0x2d, 0x64, 0x75, 0x6d, 0x6d, 0x79, 0x2d, 0x73, 0x61, 0x6c, 0x74
+    };
+
+    private static void DummyVerify(string password)
+    {
+        _ = Rfc2898DeriveBytes.Pbkdf2(password, DummySalt, 600_000, HashAlgorithmName.SHA256, 32);
     }
 
     public async Task EnsureDefaultPasswordsAsync(string seedPassword, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(seedPassword)) return;
+        var hash = _hasher.HashPassword(seedPassword);
         if (_dal is not null)
         {
             var missingIds = await _dal.GetUsersWithoutPasswordHashAsync(ct);
             foreach (var uid in missingIds)
             {
-                await _dal.SetUserPasswordHashAsync(uid, _hasher.HashPassword(seedPassword), ct);
+                // Never hand a shared seed password to an Admin account; admins
+                // must set their own password. Unknown users are skipped too.
+                var existing = await _store.GetUserAsync(uid, ct);
+                if (existing is null || existing.Role == UserRole.Admin || existing.IsAgent) continue;
+                await _dal.SetUserPasswordHashAsync(uid, hash, ct);
             }
         }
         else
         {
             var users = await _store.SearchUsersAsync("", ct);
-            foreach (var u in users.Where(x => !x.IsAgent && string.IsNullOrWhiteSpace(x.PasswordHash)))
+            foreach (var u in users.Where(x => !x.IsAgent && x.Role != UserRole.Admin && string.IsNullOrWhiteSpace(x.PasswordHash)))
             {
-                u.PasswordHash = _hasher.HashPassword(seedPassword);
+                u.PasswordHash = hash;
             }
         }
     }

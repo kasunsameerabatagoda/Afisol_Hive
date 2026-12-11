@@ -4,11 +4,14 @@ namespace HiveP.BLL.Services;
 
 /// <summary>
 /// PBKDF2-SHA256 password hashing and constant-time verification service (E1, E2).
-/// Format: pbkdf2$100000$&lt;base64-salt&gt;$&lt;base64-hash&gt;
+/// Format: pbkdf2$600000$&lt;base64-salt&gt;$&lt;base64-hash&gt;
 /// </summary>
 public sealed class PasswordHasherService
 {
-    private const int Iterations = 100_000;
+    // OWASP (2023+) recommendation for PBKDF2-HMAC-SHA256 is 600,000 iterations.
+    // Verification uses the iteration count stored in each hash, so existing
+    // hashes created with fewer iterations continue to verify.
+    private const int Iterations = 600_000;
     private const int SaltBytes = 16;
     private const int HashBytes = 32;
 

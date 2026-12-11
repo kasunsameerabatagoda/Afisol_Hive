@@ -99,7 +99,13 @@ if (string.IsNullOrWhiteSpace(jwtSecret) || Encoding.UTF8.GetByteCount(jwtSecret
 builder.Services.AddSingleton<IJwtTokenService>(_ => new JwtTokenService(jwtSecret));
 builder.Services.AddSingleton<PasswordHasherService>();
 builder.Services.AddScoped<PermissionBllService>();
-builder.Services.AddScoped<IScopeEnforcer, ScopeEnforcer>();
+builder.Services.AddScoped<IScopeEnforcer>(sp => new ScopeEnforcer(
+    sp.GetRequiredService<PermissionBllService>(),
+    sp.GetService<PermissionDalRepository>(),
+    sp.GetService<McpToolBllService>(),
+    // The permissive InMemory baseline is Development-demo only; any real
+    // deployment without a permission DAL fails closed (default-deny).
+    allowInMemoryBaseline: builder.Environment.IsDevelopment() && !(useSqlServer || usePostgres)));
 builder.Services.AddScoped<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddScoped<BobAgentService>();
 builder.Services.AddScoped<IAgentService>(sp => sp.GetRequiredService<BobAgentService>());
@@ -114,10 +120,25 @@ builder.Services.AddScoped<McpRuntimeService>();
 builder.Services.AddScoped<IMcpRuntimeService>(sp => sp.GetRequiredService<McpRuntimeService>());
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IConnectorSecretProtector, DataProtectionConnectorSecretProtector>();
+builder.Services.AddSingleton<IAccessKeySecretProtector, AesAccessKeySecretProtector>();
 builder.Services.AddSingleton(new ConnectorSettings(builder.Configuration.GetValue<bool>("Connectors:AllowPrivateEndpoints")));
 builder.Services.AddScoped<ConnectorBllService>();
 
 var app = builder.Build();
+
+// Security headers (applied to every response, including static files).
+app.Use(async (ctx, next) =>
+{
+    var headers = ctx.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; " +
+        "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'";
+    await next();
+});
 app.UseCors();
 if (!app.Environment.IsDevelopment())
 {
@@ -138,6 +159,16 @@ static int? ResolveUserId(HttpContext ctx, IJwtTokenService jwt)
         ? auth["Bearer ".Length..].Trim()
         : (ctx.Request.Path.StartsWithSegments("/hubs") ? (ctx.Request.Cookies["hivep_hub_token"] ?? "") : "");
     return string.IsNullOrWhiteSpace(token) ? null : jwt.ValidateToken(token);
+}
+
+// Chat moderation (delete messages / clear history / add members / delete chat)
+// requires the chat Owner/Admin role or a global Admin — plain membership is not enough.
+static async Task<bool> CanModerateChatAsync(IChatStore store, IScopeEnforcer enforcer, int chatId, int uid)
+{
+    if (await enforcer.IsAdminAsync(uid)) return true;
+    var chat = await store.GetChatAsync(chatId);
+    var role = chat?.Members.FirstOrDefault(m => m.UserId == uid)?.Role;
+    return role is ChatMemberRole.Owner or ChatMemberRole.Admin;
 }
 
 static void AppendHubAuthCookie(HttpContext ctx, string token)
@@ -162,7 +193,10 @@ if (useSqlServer || usePostgres)
     await db.Database.CanConnectAsync();
     var pgStore = scope.ServiceProvider.GetRequiredService<PostgresChatStore>();
     await pgStore.SeedDefaultsAsync();
-    var seedPwd = Environment.GetEnvironmentVariable("HIVEP_SEED_DEV_PASSWORD");
+    // Dev-only convenience: never seed a shared password outside Development.
+    var seedPwd = builder.Environment.IsDevelopment()
+        ? Environment.GetEnvironmentVariable("HIVEP_SEED_DEV_PASSWORD")
+        : null;
     if (!string.IsNullOrWhiteSpace(seedPwd))
     {
         var permBll = scope.ServiceProvider.GetRequiredService<PermissionBllService>();
@@ -186,7 +220,7 @@ app.MapPost("/api/auth/register", async (RegisterRequest req, HttpContext ctx, P
     {
         return Results.BadRequest(new { error = ex.Message });
     }
-});
+}).RequireRateLimiting("SensitiveLimiter");
 
 app.MapPost("/api/auth/login", async (LoginRequest req, HttpContext ctx, PermissionBllService permBll, IJwtTokenService jwt) =>
 {
@@ -208,8 +242,14 @@ app.MapPost("/api/auth/hub-cookie", (HttpContext ctx, IJwtTokenService jwt) =>
     return Results.Ok(new { ok = true });
 });
 
-app.MapPost("/api/auth/logout", (HttpContext ctx) =>
+app.MapPost("/api/auth/logout", (HttpContext ctx, IJwtTokenService jwt) =>
 {
+    // Revoke the presented bearer token server-side (it is otherwise valid
+    // until its 12h exp even after "logout"), then drop the hub cookie.
+    var auth = ctx.Request.Headers.Authorization.ToString();
+    if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        jwt.RevokeToken(auth["Bearer ".Length..].Trim());
+    jwt.RevokeToken(ctx.Request.Cookies["hivep_hub_token"] ?? string.Empty);
     ctx.Response.Cookies.Delete("hivep_hub_token", new CookieOptions { Path = "/" });
     return Results.Ok(new { ok = true });
 });
@@ -260,11 +300,15 @@ app.MapGet("/api/chats/{id:int}", async (int id, HttpContext ctx, IChatStore sto
     return chat is null ? Results.NotFound() : Results.Ok(chat);
 });
 
-app.MapPost("/api/chats/{id:int}/members", async (int id, AddMemberRequest req, HttpContext ctx, IChatStore store, IJwtTokenService jwt, IHubContext<ChatHub> hub) =>
+app.MapPost("/api/chats/{id:int}/members", async (int id, AddMemberRequest req, HttpContext ctx, IChatStore store, IScopeEnforcer enforcer, IJwtTokenService jwt, IHubContext<ChatHub> hub) =>
 {
     var uid = ResolveUserId(ctx, jwt);
     if (uid is null) return Results.Unauthorized();
     if (!await store.IsMemberAsync(id, uid.Value)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!await CanModerateChatAsync(store, enforcer, id, uid.Value))
+        return Results.Json(new { error = "Only the chat owner/admin can add members." }, statusCode: StatusCodes.Status403Forbidden);
+    if (await store.GetUserAsync(req.UserId) is null)
+        return Results.BadRequest(new { error = $"User {req.UserId} does not exist." });
     await store.AddMemberAsync(id, req.UserId);
     await hub.Clients.Group($"chat:{id}").SendAsync("MemberChanged", new { chatId = id, userId = req.UserId, action = "Added" });
     return Results.Ok(new { ok = true });
@@ -280,22 +324,26 @@ app.MapGet("/api/chats/{id:int}/messages", async (int id, long? before, long? af
     return Results.Ok(await store.GetMessagesAsync(id, before, limit ?? 50));
 });
 
-app.MapDelete("/api/chats/{id:int}/messages", async (int id, HttpContext ctx, IChatStore store, IJwtTokenService jwt) =>
+app.MapDelete("/api/chats/{id:int}/messages", async (int id, HttpContext ctx, IChatStore store, IScopeEnforcer enforcer, IJwtTokenService jwt) =>
 {
     var uid = ResolveUserId(ctx, jwt);
     if (uid is null) return Results.Unauthorized();
     if (!await store.IsMemberAsync(id, uid.Value)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!await CanModerateChatAsync(store, enforcer, id, uid.Value))
+        return Results.Json(new { error = "Only the chat owner/admin can clear chat history." }, statusCode: StatusCodes.Status403Forbidden);
     await store.ClearChatMessagesAsync(id);
     return Results.Ok(new { ok = true });
 });
 
-app.MapDelete("/api/chats/{id:int}", async (int id, HttpContext ctx, IChatStore store, IJwtTokenService jwt) =>
+app.MapDelete("/api/chats/{id:int}", async (int id, HttpContext ctx, IChatStore store, IScopeEnforcer enforcer, IJwtTokenService jwt) =>
 {
     var uid = ResolveUserId(ctx, jwt);
     if (uid is null) return Results.Unauthorized();
     var existing = await store.GetChatAsync(id);
     if (existing is null) return Results.Ok(new { ok = true });
     if (!await store.IsMemberAsync(id, uid.Value)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!await CanModerateChatAsync(store, enforcer, id, uid.Value))
+        return Results.Json(new { error = "Only the chat owner/admin can delete this chat." }, statusCode: StatusCodes.Status403Forbidden);
     await store.DeleteChatAsync(id);
     return Results.Ok(new { ok = true });
 });
@@ -397,6 +445,11 @@ app.MapPost("/api/chats/{id:int}/attachments", async (int id, IFormFile file, Ht
         return Results.Json(new { error = userAttCheck.BlockedResponse }, statusCode: StatusCodes.Status403Forbidden);
 
     int? replyToId = int.TryParse(ctx.Request.Form["replyToMessageId"].ToString(), out var parsedReplyId) ? parsedReplyId : null;
+    if (replyToId is not null)
+    {
+        var parent = await store.GetMessageDtoAsync(replyToId.Value);
+        if (parent is null || parent.ChatId != id) replyToId = null;
+    }
     var uploadDir = Path.Combine(AppContext.BaseDirectory, "storage", "uploads", id.ToString());
     Directory.CreateDirectory(uploadDir);
     var storagePath = Path.Combine(uploadDir, $"{Guid.NewGuid():N}_{safeName}");
@@ -475,12 +528,21 @@ app.MapGet("/api/tasks", async (HttpContext ctx, ITaskStore tasks, IScopeEnforce
     return Results.Ok(all.Where(t => t.AssigneeId == uid.Value).ToList());
 });
 
-app.MapPost("/api/tasks", async (CreateTaskRequest req, HttpContext ctx, ITaskStore tasks, IScopeEnforcer enforcer, IJwtTokenService jwt) =>
+app.MapPost("/api/tasks", async (CreateTaskRequest req, HttpContext ctx, ITaskStore tasks, IChatStore store, IScopeEnforcer enforcer, IJwtTokenService jwt) =>
 {
     var uid = ResolveUserId(ctx, jwt);
     if (uid is null) return Results.Unauthorized();
     var check = await enforcer.EnforceUserActionAsync(uid.Value, "tasks", "create", $"Create task: {req.Title}");
     if (!check.IsAllowed) return Results.Json(new { error = check.BlockedResponse }, statusCode: StatusCodes.Status403Forbidden);
+    if (req.AssigneeId is not null && await store.GetUserAsync(req.AssigneeId.Value) is null)
+        return Results.BadRequest(new { error = $"Assignee user {req.AssigneeId} does not exist." });
+    if (req.SourceMessageId is not null)
+    {
+        var source = await store.GetMessageDtoAsync(req.SourceMessageId.Value);
+        if (source is null) return Results.BadRequest(new { error = "Source message does not exist." });
+        if (!await store.IsMemberAsync(source.ChatId, uid.Value))
+            return Results.Json(new { error = "Source message belongs to a chat you are not a member of." }, statusCode: StatusCodes.Status403Forbidden);
+    }
     var t = await tasks.CreateTaskAsync(req.Title, req.Priority, req.AssigneeId, req.StartDay, req.DurationDays, req.EstimatedHours, req.SourceMessageId);
     return Results.Created($"/api/tasks/{t.Id}", t);
 });
@@ -491,6 +553,17 @@ app.MapPatch("/api/tasks/{id:int}", async (int id, UpdateTaskRequest req, HttpCo
     if (uid is null) return Results.Unauthorized();
     var check = await enforcer.EnforceUserActionAsync(uid.Value, "tasks", "update", $"Update task #{id}");
     if (!check.IsAllowed) return Results.Json(new { error = check.BlockedResponse }, statusCode: StatusCodes.Status403Forbidden);
+    // Ownership: non-admins may only update tasks assigned to them and may
+    // not reassign tasks to other people (prevents IDOR task tampering).
+    var existing = (await tasks.GetTasksAsync()).FirstOrDefault(t => t.Id == id);
+    if (existing is null) return Results.NotFound();
+    if (!await enforcer.IsAdminAsync(uid.Value))
+    {
+        if (existing.AssigneeId != uid.Value)
+            return Results.Json(new { error = "You can only update tasks assigned to you." }, statusCode: StatusCodes.Status403Forbidden);
+        if (req.AssigneeId is not null && req.AssigneeId != uid.Value)
+            return Results.Json(new { error = "Only an admin can reassign tasks to other users." }, statusCode: StatusCodes.Status403Forbidden);
+    }
     var updated = await tasks.UpdateTaskAsync(id, req.Status, req.AssigneeId, req.StartDay, req.DurationDays);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 });

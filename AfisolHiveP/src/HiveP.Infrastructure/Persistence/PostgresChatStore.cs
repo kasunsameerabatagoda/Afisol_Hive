@@ -391,8 +391,13 @@ public sealed class PostgresChatStore : IChatStore, ITaskStore, IAgentStore, IAc
     {
         var agent = await _db.Agents.FirstOrDefaultAsync(a => a.Id == agentId, ct);
         var trimmedSecret = string.IsNullOrWhiteSpace(secretKey) ? null : secretKey.Trim();
+        // Secrets arrive encrypted marker-prefixed ("enc1:...") from the BLL;
+        // never derive a preview from ciphertext. Legacy plaintext previews
+        // are truncated to 4 chars.
         var preview = trimmedSecret is not null
-            ? (trimmedSecret.Length > 11 ? $"{trimmedSecret[..11]}..." : trimmedSecret)
+            ? (trimmedSecret.StartsWith("enc1:", StringComparison.Ordinal)
+                ? "••••••••"
+                : (trimmedSecret.Length > 4 ? $"{trimmedSecret[..4]}..." : "***"))
             : $"ak_live_{Guid.NewGuid().ToString("N")[..8]}...";
         var key = new AgentAccessKey
         {
@@ -518,9 +523,11 @@ public sealed class PostgresChatStore : IChatStore, ITaskStore, IAgentStore, IAc
         _db.Agents.AddRange(aBob, aGem, aBa, aSales, aRep);
         await _db.SaveChangesAsync(ct);
 
+        // NOTE: the live GEMINI_API_KEY is read from the environment by
+        // GeminiAgentService directly. It must NOT be copied into the DB.
         var envGeminiKey = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
         _db.AccessKeys.AddRange(
-            new AgentAccessKey { AgentId = aGem.Id, AgentName = "Gemini", AgentDescription = aGem.Description, KeyName = "Gemini API Key", TokenPreview = string.IsNullOrWhiteSpace(envGeminiKey) ? "env:GEMINI_API_KEY (unset)" : $"{envGeminiKey[..Math.Min(6, envGeminiKey.Length)]}...", SecretKey = envGeminiKey, CreatedAt = DateTime.UtcNow.ToString("MM/dd/yyyy, hh:mm tt"), ExpiresAt = "01/25/2027", Status = "Active" },
+            new AgentAccessKey { AgentId = aGem.Id, AgentName = "Gemini", AgentDescription = aGem.Description, KeyName = "Gemini API Key", TokenPreview = string.IsNullOrWhiteSpace(envGeminiKey) ? "env:GEMINI_API_KEY (unset)" : "env:GEMINI_API_KEY (set)", SecretKey = null, CreatedAt = DateTime.UtcNow.ToString("MM/dd/yyyy, hh:mm tt"), ExpiresAt = "01/25/2027", Status = "Active" },
             new AgentAccessKey { AgentId = aRep.Id, AgentName = "Reporting Agent", AgentDescription = aRep.Description, KeyName = "Milestone Auto-Sync Service", TokenPreview = "ak_live_3f88kL9w...", CreatedAt = "11/14/2026, 02:02 AM", ExpiresAt = "01/23/2027", Status = "Active" },
             new AgentAccessKey { AgentId = aSales.Id, AgentName = "Sales Agent", AgentDescription = aSales.Description, KeyName = "Sales CRM Connector", TokenPreview = "ak_live_E5dsAJYX...", CreatedAt = "11/24/2026, 02:16 AM", ExpiresAt = "01/22/2027", Status = "Active" },
             new AgentAccessKey { AgentId = aBa.Id, AgentName = "Business Analyst Agent", AgentDescription = aBa.Description, KeyName = "BA Spec Sync Key", TokenPreview = "ak_live_VGNwSILv...", CreatedAt = "11/25/2026, 05:35 PM", ExpiresAt = "01/25/2027", Status = "Active" }

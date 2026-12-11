@@ -12,11 +12,40 @@ public sealed class AccessKeyBllService
 {
     private readonly IAccessKeyStore _keys;
     private readonly StoredProcRepository? _spRepo;
+    private readonly IAccessKeySecretProtector? _protector;
 
-    public AccessKeyBllService(IAccessKeyStore keys, StoredProcRepository? spRepo = null)
+    // Ciphertext marker: "enc1:" + base64(AES-GCM(nonce||tag||cipher)). Values
+    // without the marker are legacy plaintext rows and are read through as-is
+    // (and transparently re-encrypted the next time the key is updated).
+    private const string CipherPrefix = "enc1:";
+
+    public AccessKeyBllService(IAccessKeyStore keys, StoredProcRepository? spRepo = null, IAccessKeySecretProtector? protector = null)
     {
         _keys = keys;
         _spRepo = spRepo;
+        _protector = protector;
+    }
+
+    private string? ProtectSecret(string? trimmedSecret)
+    {
+        if (string.IsNullOrWhiteSpace(trimmedSecret) || _protector is null) return trimmedSecret;
+        return CipherPrefix + _protector.Protect(trimmedSecret);
+    }
+
+    private string? UnprotectSecret(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return null;
+        var value = stored.Trim();
+        if (!value.StartsWith(CipherPrefix, StringComparison.Ordinal)) return value; // legacy plaintext
+        if (_protector is null) return null; // cannot decrypt without a protector configured
+        try
+        {
+            return _protector.Unprotect(value[CipherPrefix.Length..]);
+        }
+        catch
+        {
+            return null; // wrong key / corrupted ciphertext: never match
+        }
     }
 
     public Task<IReadOnlyList<AgentAccessKey>> GetAllAsync(CancellationToken ct = default)
@@ -28,7 +57,7 @@ public sealed class AccessKeyBllService
         var trimmedSecret = string.IsNullOrWhiteSpace(secretKey) ? null : secretKey.Trim();
 
         if (_spRepo is null)
-            return await _keys.CreateAccessKeyAsync(agentId, cleanKeyName, cleanExpires, trimmedSecret, ct);
+            return await _keys.CreateAccessKeyAsync(agentId, cleanKeyName, cleanExpires, ProtectSecret(trimmedSecret), ct);
 
         var preview = ComputeTokenPreview(trimmedSecret);
         var createdAt = DateTime.UtcNow.ToString("MM/dd/yyyy, hh:mm tt");
@@ -39,7 +68,7 @@ public sealed class AccessKeyBllService
             string.Empty,
             cleanKeyName,
             preview,
-            trimmedSecret,
+            ProtectSecret(trimmedSecret),
             createdAt,
             cleanExpires,
             cleanStatus,
@@ -57,7 +86,7 @@ public sealed class AccessKeyBllService
         var trimmedSecret = string.IsNullOrWhiteSpace(secretKey) ? null : secretKey.Trim();
 
         if (_spRepo is null)
-            return await _keys.UpdateAccessKeyAsync(id, agentId, cleanKeyName, cleanExpires, cleanStatus, trimmedSecret, ct);
+            return await _keys.UpdateAccessKeyAsync(id, agentId, cleanKeyName, cleanExpires, cleanStatus, ProtectSecret(trimmedSecret), ct);
 
         var newPreview = trimmedSecret is not null ? ComputeTokenPreview(trimmedSecret) : null;
         return await _spRepo.UpsertAccessKeyAsync(
@@ -67,7 +96,7 @@ public sealed class AccessKeyBllService
             string.Empty,
             cleanKeyName,
             newPreview,
-            trimmedSecret,
+            ProtectSecret(trimmedSecret),
             string.Empty,
             cleanExpires,
             cleanStatus,
@@ -91,7 +120,7 @@ public sealed class AccessKeyBllService
         if (record is null) return null;
         if (!string.Equals(record.Status, "Active", StringComparison.OrdinalIgnoreCase)) return null;
         if (IsExpired(record.ExpiresAt)) return null;
-        return string.IsNullOrWhiteSpace(record.SecretKey) ? null : record.SecretKey.Trim();
+        return UnprotectSecret(record.SecretKey);
     }
 
     public async Task<McpBearerAuthContext?> ValidateBearerTokenAsync(string rawToken, CancellationToken ct = default)
@@ -107,8 +136,9 @@ public sealed class AccessKeyBllService
         McpBearerAuthContext? matched = null;
         foreach (var entry in activeRecords)
         {
-            if (string.IsNullOrWhiteSpace(entry.SecretKey)) continue;
-            var candidateHash = SHA256.HashData(Encoding.UTF8.GetBytes(entry.SecretKey.Trim()));
+            var candidate = UnprotectSecret(entry.SecretKey);
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            var candidateHash = SHA256.HashData(Encoding.UTF8.GetBytes(candidate.Trim()));
             if (!CryptographicOperations.FixedTimeEquals(incomingHash, candidateHash)) continue;
             if (!string.Equals(entry.Status, "Active", StringComparison.OrdinalIgnoreCase)) continue;
             if (IsExpired(entry.ExpiresAt)) continue;
@@ -171,7 +201,7 @@ public sealed class AccessKeyBllService
     private static string ComputeTokenPreview(string? trimmedSecret)
     {
         if (!string.IsNullOrWhiteSpace(trimmedSecret))
-            return trimmedSecret.Length > 11 ? $"{trimmedSecret[..11]}..." : trimmedSecret;
+            return trimmedSecret.Length > 4 ? $"{trimmedSecret[..4]}..." : "***";
         return $"ak_live_{RandomNumberGenerator.GetHexString(8).ToLowerInvariant()}...";
     }
 }

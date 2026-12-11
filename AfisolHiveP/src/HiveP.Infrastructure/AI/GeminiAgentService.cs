@@ -331,10 +331,11 @@ public sealed class GeminiAgentService : IAgentService
                 ModelUsed: model,
                 TokensUsed: 0);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
+            // Do not surface raw upstream/exception detail to chat users.
             return new AgentReply(
-                Content: $"Gemini: Connection error ({ex.Message}).",
+                Content: "Gemini: Connection error. Please try again later.",
                 Summary: "Gemini connection error",
                 KeyPoints: Array.Empty<string>(),
                 SuggestedActions: Array.Empty<string>(),
@@ -587,7 +588,7 @@ public sealed class GeminiAgentService : IAgentService
             {
                 return new DocumentUnderstanding(
                     Summary: $"Gemini could not analyze {fileName} (HTTP {(int)resp.StatusCode}).",
-                    DetailedAnalysis: rawJson,
+                    DetailedAnalysis: "The upstream AI service returned an error. Please retry later.",
                     KeyPoints: Array.Empty<string>(),
                     SuggestedActions: Array.Empty<string>());
             }
@@ -606,11 +607,11 @@ public sealed class GeminiAgentService : IAgentService
                 KeyPoints: new[] { $"Model: {model}" },
                 SuggestedActions: Array.Empty<string>());
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             return new DocumentUnderstanding(
                 Summary: $"Gemini analysis error for {fileName}",
-                DetailedAnalysis: ex.Message,
+                DetailedAnalysis: "Document analysis failed due to an upstream error. Please retry later.",
                 KeyPoints: Array.Empty<string>(),
                 SuggestedActions: Array.Empty<string>());
         }

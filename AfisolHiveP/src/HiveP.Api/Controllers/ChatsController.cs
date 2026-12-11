@@ -10,12 +10,14 @@ using HiveP.BLL.Services;
 using HiveP.Domain.Enums;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
 namespace HiveP.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v2/chats")]
 public sealed class ChatsController : ControllerBase
 {
@@ -115,9 +117,24 @@ public sealed class ChatsController : ControllerBase
         var uid = CurrentUserId();
         if (uid is null) return Unauthorized();
         if (!await _store.IsMemberAsync(chatId, uid.Value, ct)) return Forbid();
+
+        // Only the sender, a chat Owner/Admin, or a global Admin may delete.
+        var message = await _store.GetMessageDtoAsync(messageId, ct);
+        if (message is null || message.ChatId != chatId) return NotFound();
+        if (message.SenderId != uid.Value && !await IsChatModeratorAsync(chatId, uid.Value, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "You can only delete your own messages." });
+
         var deleted = await _store.DeleteMessageAsync(chatId, messageId, ct);
         if (!deleted) return NotFound();
         return Ok(new { ok = true });
+    }
+
+    private async Task<bool> IsChatModeratorAsync(int chatId, int uid, CancellationToken ct)
+    {
+        if (await _scopeEnforcer.IsAdminAsync(uid, ct)) return true;
+        var chat = await _store.GetChatAsync(chatId, ct);
+        var role = chat?.Members.FirstOrDefault(m => m.UserId == uid)?.Role;
+        return role is ChatMemberRole.Owner or ChatMemberRole.Admin;
     }
 
     [HttpPost("{chatId:int}/open-powershell")]
@@ -131,10 +148,13 @@ public sealed class ChatsController : ControllerBase
         var isLocalRequest = !isProxied && (remoteIp is null
             || IPAddress.IsLoopback(remoteIp)
             || (localIp is not null && remoteIp.Equals(localIp)));
-        if (!_env.IsDevelopment() && !isLocalRequest)
+        // Host-process spawning is never a "dev convenience": it always
+        // requires a loopback request AND an Admin account, in every
+        // environment. (Previously Development mode skipped both checks.)
+        if (!isLocalRequest)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Opening a local CLI window is only supported on the host machine." });
-        if (!_env.IsDevelopment() && !await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required outside Development." });
+        if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to open a local CLI window." });
         if (!await _store.IsMemberAsync(chatId, uid.Value, ct)) return Forbid();
 
         var auth = Request.Headers.Authorization.ToString();

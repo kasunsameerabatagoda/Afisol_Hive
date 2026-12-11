@@ -15,13 +15,25 @@ public sealed class ScopeEnforcer : IScopeEnforcer
     private readonly PermissionBllService _permBll;
     private readonly PermissionDalRepository? _dal;
     private readonly McpToolBllService? _mcpToolBll;
+    private readonly bool _allowInMemoryBaseline;
 
-    public ScopeEnforcer(PermissionBllService permBll, PermissionDalRepository? dal = null, McpToolBllService? mcpToolBll = null)
+    public ScopeEnforcer(PermissionBllService permBll, PermissionDalRepository? dal = null, McpToolBllService? mcpToolBll = null, bool allowInMemoryBaseline = false)
     {
         _permBll = permBll;
         _dal = dal;
         _mcpToolBll = mcpToolBll;
+        // Fail closed when no permission DAL is configured. The permissive
+        // InMemory baseline is only enabled explicitly (Development demo mode).
+        _allowInMemoryBaseline = allowInMemoryBaseline;
     }
+
+    private ScopeEvaluationResult InMemoryFallback(string allowReason) =>
+        _allowInMemoryBaseline
+            ? new ScopeEvaluationResult(true, "", allowReason)
+            : new ScopeEvaluationResult(
+                false,
+                "Security Scope Policy: permission store is not configured (default-deny).",
+                "Scope DAL unavailable; denied by default (fail-closed).");
 
     public Task<bool> IsAdminAsync(int userId, CancellationToken ct = default)
         => _permBll.IsAdminAsync(userId, ct);
@@ -35,7 +47,7 @@ public sealed class ScopeEnforcer : IScopeEnforcer
         CancellationToken ct = default)
     {
         if (_dal is null)
-            return new ScopeEvaluationResult(true, "", "InMemory baseline allow.");
+            return InMemoryFallback("InMemory baseline allow.");
 
         var (classifiedDept, _, _) = ClassifyRequest(attemptedAction);
         var dept = !string.IsNullOrWhiteSpace(explicitDepartment) ? explicitDepartment : classifiedDept;
@@ -50,7 +62,7 @@ public sealed class ScopeEnforcer : IScopeEnforcer
         CancellationToken ct = default)
     {
         if (_dal is null)
-            return new ScopeEvaluationResult(true, "", "InMemory attachment allow.");
+            return InMemoryFallback("InMemory attachment allow.");
 
         var combined = $"{fileName} {contextText}".Trim();
         var (dept, mod, _) = ClassifyRequest(combined);
@@ -67,7 +79,7 @@ public sealed class ScopeEnforcer : IScopeEnforcer
         CancellationToken ct = default)
     {
         if (_dal is null)
-            return new ScopeEvaluationResult(true, "", "InMemory agent allow.");
+            return InMemoryFallback("InMemory agent allow.");
 
         var (dept, mod, cap) = ClassifyRequest(prompt);
 
@@ -106,7 +118,7 @@ public sealed class ScopeEnforcer : IScopeEnforcer
         CancellationToken ct = default)
     {
         if (_dal is null)
-            return new ScopeEvaluationResult(true, "", "InMemory tool allow.");
+            return InMemoryFallback("InMemory tool allow.");
 
         var (dept, mod, cap) = MapToolRequirement(toolName, actionSummary);
         var (summaryDept, summaryMod, _) = ClassifyRequest(actionSummary);

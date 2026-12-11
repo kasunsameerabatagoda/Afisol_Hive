@@ -70,6 +70,7 @@ public interface IJwtTokenService
 {
     string IssueToken(User user);
     int? ValidateToken(string token);
+    void RevokeToken(string token);
 }
 
 public interface IAgentStore
@@ -124,6 +125,12 @@ public interface IMcpRuntimeService
 }
 
 public interface IConnectorSecretProtector
+{
+    string Protect(string plaintext);
+    string Unprotect(string ciphertext);
+}
+
+public interface IAccessKeySecretProtector
 {
     string Protect(string plaintext);
     string Unprotect(string ciphertext);

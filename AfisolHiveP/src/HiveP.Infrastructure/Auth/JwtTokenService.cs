@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,9 @@ public sealed class JwtTokenService : IJwtTokenService
     private const string Issuer = "afisol-hive";
     private const string Audience = "afisol-hive-clients";
     private readonly byte[] _secret;
+    // SHA-256 hash of revoked token -> its expiry. In-memory per instance;
+    // logout revokes the presented token until it would have expired anyway.
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _revoked = new();
 
     public JwtTokenService(string? secretKey = null)
     {
@@ -52,6 +56,12 @@ public sealed class JwtTokenService : IJwtTokenService
 
         try
         {
+            if (_revoked.TryGetValue(HashToken(token), out var revokedUntil))
+            {
+                if (revokedUntil > DateTimeOffset.UtcNow) return null;
+                _revoked.TryRemove(HashToken(token), out _);
+            }
+
             var expected = Sign($"{parts[0]}.{parts[1]}");
             var expectedBytes = Encoding.ASCII.GetBytes(expected);
             var actualBytes = Encoding.ASCII.GetBytes(parts[2]);
@@ -75,6 +85,35 @@ public sealed class JwtTokenService : IJwtTokenService
             return null;
         }
     }
+
+    public void RevokeToken(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return;
+        // Keep the revocation until the token's own exp (bounded memory growth:
+        // entries are purged lazily in ValidateToken and opportunistically here).
+        var until = DateTimeOffset.UtcNow.AddHours(12);
+        try
+        {
+            var parts = token.Split('.');
+            if (parts.Length == 3)
+            {
+                var json = JsonDocument.Parse(FromBase64Url(parts[1])).RootElement;
+                if (json.TryGetProperty("exp", out var expEl))
+                    until = DateTimeOffset.FromUnixTimeSeconds(expEl.GetInt64());
+            }
+        }
+        catch { /* fall back to the default 12h window */ }
+
+        _revoked[HashToken(token)] = until;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var kv in _revoked)
+        {
+            if (kv.Value <= now) _revoked.TryRemove(kv.Key, out _);
+        }
+    }
+
+    private static string HashToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     private string Sign(string data)
     {

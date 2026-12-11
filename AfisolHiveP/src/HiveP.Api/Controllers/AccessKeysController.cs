@@ -1,10 +1,12 @@
 using HiveP.Application.Interfaces;
 using HiveP.BLL.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HiveP.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v2/access-keys")]
 public sealed class AccessKeysController : ControllerBase
 {

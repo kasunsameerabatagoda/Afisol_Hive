@@ -1,11 +1,13 @@
 using HiveP.Application.Interfaces;
 using HiveP.BLL.Services;
 using HiveP.Domain.Entities;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HiveP.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v2/tools-mcp")]
 public sealed class ToolsMcpController : ControllerBase
 {

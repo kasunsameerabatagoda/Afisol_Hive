@@ -1,6 +1,7 @@
 using HiveP.Application.DTOs;
 using HiveP.Application.Interfaces;
 using HiveP.BLL.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -11,6 +12,7 @@ namespace HiveP.Api.Controllers;
 /// Strictly follows AGENT.md: delegates exclusively to BLL (PermissionBllService).
 /// </summary>
 [ApiController]
+[Authorize]
 [Route("api/v2/permissions")]
 public sealed class PermissionsController : ControllerBase
 {
