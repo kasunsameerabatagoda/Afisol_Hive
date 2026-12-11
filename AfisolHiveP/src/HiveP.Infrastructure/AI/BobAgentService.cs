@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using HiveP.Application.DTOs;
 using HiveP.Application.Interfaces;
@@ -67,6 +68,134 @@ public sealed class BobAgentService : IAgentService
         }
 
         var initiatorId = context.InitiatorUserId ?? context.SenderId;
+
+        // -2. Open this chat in the HiveP CLI (terminal client shares the same chat as the web UI)
+        if (CliChatIntent.IsMatch(prompt))
+            return CliChatIntent.BuildReply(agentLabel, context.ChatId);
+
+        // -1. Explicit MCP Tool Dispatch (/mcp <tool_name> [confirm] [json_args], /tool <tool_name>, run tool <tool_name>)
+        if (hops < MaxToolHops)
+        {
+            var mcpMatch = Regex.Match(prompt, @"^(?:@?[a-zA-Z0-9_-]+\s+)?/(?:mcp|tool)\s+([a-zA-Z0-9_\-\.]{1,100})(?:\s+([\s\S]*))?$", RegexOptions.IgnoreCase);
+            if (!mcpMatch.Success)
+                mcpMatch = Regex.Match(prompt, @"\brun\s+tool\s+([a-zA-Z0-9_\-\.]{1,100})(?:\s+([\s\S]*))?$", RegexOptions.IgnoreCase);
+
+            if (mcpMatch.Success)
+            {
+                hops++;
+                var toolName = mcpMatch.Groups[1].Value.Trim();
+                var remainder = (mcpMatch.Groups[2].Success ? mcpMatch.Groups[2].Value : string.Empty).Trim();
+                var userConfirmed = false;
+
+                if (string.Equals(remainder, "confirm", StringComparison.OrdinalIgnoreCase))
+                {
+                    userConfirmed = true;
+                    remainder = string.Empty;
+                }
+                else if (remainder.StartsWith("confirm ", StringComparison.OrdinalIgnoreCase) || remainder.StartsWith("confirm\t", StringComparison.OrdinalIgnoreCase))
+                {
+                    userConfirmed = true;
+                    remainder = remainder[7..].Trim();
+                }
+                else if (remainder.EndsWith(" confirm", StringComparison.OrdinalIgnoreCase) || remainder.EndsWith("\tconfirm", StringComparison.OrdinalIgnoreCase))
+                {
+                    userConfirmed = true;
+                    remainder = remainder[..^8].Trim();
+                }
+
+                JsonElement argsElement;
+                if (string.IsNullOrWhiteSpace(remainder))
+                {
+                    using var emptyDoc = JsonDocument.Parse("{}");
+                    argsElement = emptyDoc.RootElement.Clone();
+                }
+                else
+                {
+                    try
+                    {
+                        using var argsDoc = JsonDocument.Parse(remainder);
+                        if (argsDoc.RootElement.ValueKind != JsonValueKind.Object)
+                        {
+                            return new AgentReply(
+                                Content: $"{agentLabel}: MCP tool arguments for `{toolName}` must be a JSON object (e.g. `/mcp {toolName} {{\"key\":\"value\"}}`).",
+                                Summary: "Invalid MCP arguments",
+                                KeyPoints: new[] { $"Tool: {toolName}" },
+                                SuggestedActions: Array.Empty<string>(),
+                                ModelUsed: "mcp-tool-engine-v1",
+                                TokensUsed: 0);
+                        }
+                        argsElement = argsDoc.RootElement.Clone();
+                    }
+                    catch (JsonException ex)
+                    {
+                        return new AgentReply(
+                            Content: $"{agentLabel}: Invalid JSON arguments for MCP tool `{toolName}`: {ex.Message}",
+                            Summary: "Invalid MCP JSON arguments",
+                            KeyPoints: new[] { $"Tool: {toolName}" },
+                            SuggestedActions: Array.Empty<string>(),
+                            ModelUsed: "mcp-tool-engine-v1",
+                            TokensUsed: 0);
+                    }
+                }
+
+                var mcpRuntime = _serviceProvider?.GetService<IMcpRuntimeService>();
+                if (mcpRuntime is null)
+                {
+                    return new AgentReply(
+                        Content: $"{agentLabel}: MCP runtime service is unavailable in this host.",
+                        Summary: "MCP runtime unavailable",
+                        KeyPoints: Array.Empty<string>(),
+                        SuggestedActions: Array.Empty<string>(),
+                        ModelUsed: "mcp-tool-engine-v1",
+                        TokensUsed: 0);
+                }
+
+                var mcpResult = await mcpRuntime.InvokeMcpToolByNameAsync(toolName, argsElement, initiatorId, agentLabel, userConfirmed, ct);
+                if (!mcpResult.IsAllowed)
+                {
+                    return new AgentReply(
+                        Content: mcpResult.Content,
+                        Summary: "Permission & Scope Blocked",
+                        KeyPoints: new[] { mcpResult.BlockReason ?? "Blocked by policy" },
+                        SuggestedActions: new[] { $"scope_blocked:{toolName}" },
+                        ModelUsed: "scope-enforcer",
+                        TokensUsed: 0);
+                }
+
+                if (mcpResult.RequiresConfirmation)
+                {
+                    return new AgentReply(
+                        Content: $"{agentLabel}: {mcpResult.Content}",
+                        Summary: $"Confirmation required for {toolName}",
+                        KeyPoints: new[] { $"Tool: {toolName}", "Policy: Require User Confirmation in Chat" },
+                        SuggestedActions: new[] { $"mcp_confirm:{toolName}" },
+                        ModelUsed: "mcp-tool-engine-v1",
+                        TokensUsed: 0);
+                }
+
+                if (!mcpResult.IsSuccess)
+                {
+                    var errorDetail = !string.IsNullOrWhiteSpace(mcpResult.Content)
+                        ? mcpResult.Content
+                        : (mcpResult.ErrorMessage ?? "MCP tool execution failed.");
+                    return new AgentReply(
+                        Content: $"{agentLabel}: MCP tool `{toolName}` failed:\n{errorDetail}",
+                        Summary: $"MCP tool {toolName} failed",
+                        KeyPoints: new[] { $"Tool: {toolName}" },
+                        SuggestedActions: new[] { $"mcp_error:{toolName}" },
+                        ModelUsed: "mcp-tool-engine-v1",
+                        TokensUsed: 40);
+                }
+
+                return new AgentReply(
+                    Content: $"{agentLabel}: Executed MCP tool `{toolName}`:\n{mcpResult.Content}",
+                    Summary: $"Executed MCP tool {toolName}",
+                    KeyPoints: new[] { $"Tool: {toolName}" },
+                    SuggestedActions: new[] { $"mcp_tool:{toolName}" },
+                    ModelUsed: "mcp-tool-engine-v1",
+                    TokensUsed: 120);
+            }
+        }
 
         // 0. Tool: send_message / ask another user or agent
         if (hops < MaxToolHops && Regex.IsMatch(lower, @"\b((send|sent)\s+(a\s+)?(message|msg)(\s+to)?|message(\s+to)?|tell|notify|remind|ping|ask)\b"))
@@ -271,7 +400,8 @@ public sealed class BobAgentService : IAgentService
         }
 
         // 3. Tool: get_task_details (FIND-02: enforce IScopeEnforcer + least-privilege filter)
-        if (hops < MaxToolHops && (lower.Contains("task") || lower.Contains("working on") || lower.Contains("status") || lower.Contains("open")))
+        // "open" alone must not trigger task listing (e.g. "open cli chat"); require task context.
+        if (hops < MaxToolHops && (Regex.IsMatch(lower, @"\btasks?\b") || lower.Contains("working on") || Regex.IsMatch(lower, @"\bstatus\b") || Regex.IsMatch(lower, @"\bopen\s+(tasks?|items?|work|bugs?|tickets?)\b")))
         {
             hops++;
             if (_scopeEnforcer is not null)
@@ -285,11 +415,16 @@ public sealed class BobAgentService : IAgentService
             var tasks = await _taskStore.GetTasksAsync(ct);
             var isAdmin = _scopeEnforcer is not null && await _scopeEnforcer.IsAdminAsync(initiatorId, ct);
             var scopedTasks = isAdmin ? tasks : tasks.Where(t => t.AssigneeId == initiatorId).ToList();
-            var assignee = await ResolveAssigneeAsync(prompt, ct);
-            var filtered = assignee is not null ? scopedTasks.Where(t => t.AssigneeId == assignee.Id).ToList() : scopedTasks.ToList();
+            var asksForSelf = Regex.IsMatch(lower, @"\b(my|mine|assigned\s+to\s+me|for\s+me|i\s+(?:am|'m)\s+working\s+on)\b");
+            var assignee = asksForSelf ? null : await ResolveAssigneeAsync(prompt, ct);
+            var filtered = asksForSelf
+                ? scopedTasks.Where(t => t.AssigneeId == initiatorId).ToList()
+                : (assignee is not null ? scopedTasks.Where(t => t.AssigneeId == assignee.Id).ToList() : scopedTasks.ToList());
 
             if (lower.Contains("open"))
                 filtered = filtered.Where(t => t.Status == TaskWorkflowStatus.Open || t.Status == TaskWorkflowStatus.InProgress).ToList();
+            else if (Regex.IsMatch(lower, @"\b(current|active|ongoing|pending|in\s+progress|working\s+on)\b"))
+                filtered = filtered.Where(t => t.Status != TaskWorkflowStatus.Done).ToList();
 
             var lines = filtered.Take(5).Select(t => $"• {t.Title} [{t.Status}, {t.Priority}, {t.EstimatedHours}h]");
             var summaryText = filtered.Count == 0

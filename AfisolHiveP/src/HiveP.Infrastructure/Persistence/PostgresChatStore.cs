@@ -411,6 +411,33 @@ public sealed class PostgresChatStore : IChatStore, ITaskStore, IAgentStore, IAc
         return key;
     }
 
+    public async Task<AgentAccessKey?> UpdateAccessKeyAsync(int id, int agentId, string keyName, string expiresAt, string status, string? secretKey = null, CancellationToken ct = default)
+    {
+        var existing = await _db.AccessKeys.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (existing is null) return null;
+
+        var agent = await _db.Agents.FirstOrDefaultAsync(a => a.Id == agentId, ct);
+        existing.AgentId = agentId;
+        if (agent is not null)
+        {
+            existing.AgentName = agent.Name;
+            existing.AgentDescription = agent.Description;
+        }
+        existing.KeyName = keyName;
+        existing.ExpiresAt = expiresAt;
+        existing.Status = status;
+
+        var trimmedSecret = string.IsNullOrWhiteSpace(secretKey) ? null : secretKey.Trim();
+        if (trimmedSecret is not null)
+        {
+            existing.SecretKey = trimmedSecret;
+            existing.TokenPreview = trimmedSecret.Length > 11 ? $"{trimmedSecret[..11]}..." : trimmedSecret;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return existing;
+    }
+
     public async Task<string?> GetActiveSecretForAgentAsync(string agentName, CancellationToken ct = default)
     {
         var match = await _db.AccessKeys
@@ -419,15 +446,36 @@ public sealed class PostgresChatStore : IChatStore, ITaskStore, IAgentStore, IAc
         return match?.SecretKey;
     }
 
-    public async Task RevokeAccessKeyAsync(int id, CancellationToken ct = default)
+    public async Task<AccessKeySecretRecord?> GetAccessKeySecretRecordAsync(int keyId, CancellationToken ct = default)
     {
-        var k = await _db.AccessKeys.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (k is not null) { k.Status = "Revoked"; await _db.SaveChangesAsync(ct); }
+        var match = await _db.AccessKeys.AsNoTracking().FirstOrDefaultAsync(k => k.Id == keyId, ct);
+        return match is null
+            ? null
+            : new AccessKeySecretRecord(match.Id, match.AgentId, match.AgentName, match.SecretKey, match.ExpiresAt, match.Status);
     }
 
-    public async Task DeleteAccessKeyAsync(int id, CancellationToken ct = default)
+    public async Task<IReadOnlyList<AccessKeySecretRecord>> GetActiveAccessKeySecretsAsync(CancellationToken ct = default)
     {
-        await _db.AccessKeys.Where(k => k.Id == id).ExecuteDeleteAsync(ct);
+        return await _db.AccessKeys.AsNoTracking()
+            .Where(k => k.Status == "Active" && k.SecretKey != null && k.SecretKey != string.Empty)
+            .OrderByDescending(k => k.Id)
+            .Select(k => new AccessKeySecretRecord(k.Id, k.AgentId, k.AgentName, k.SecretKey, k.ExpiresAt, k.Status))
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> RevokeAccessKeyAsync(int id, CancellationToken ct = default)
+    {
+        var k = await _db.AccessKeys.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (k is null) return false;
+        k.Status = "Revoked";
+        await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public async Task<bool> DeleteAccessKeyAsync(int id, CancellationToken ct = default)
+    {
+        var deleted = await _db.AccessKeys.Where(k => k.Id == id).ExecuteDeleteAsync(ct);
+        return deleted > 0;
     }
 
     public async Task SeedDefaultsAsync(CancellationToken ct = default)

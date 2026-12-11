@@ -112,7 +112,9 @@ public sealed class ChatHub : Hub, IChatHub
         var uid = AuthenticatedUserId();
         if (!int.TryParse(chatId, out var cid) || !await _store.IsMemberAsync(cid, uid))
             throw new HubException("Forbidden: not a member of this chat.");
-        await Clients.GroupExcept($"chat:{cid}", Context.ConnectionId).SendAsync("UserTyping", chatId, uid.ToString(), isTyping);
+        var sender = isTyping ? await _store.GetUserAsync(uid) : null;
+        await Clients.GroupExcept($"chat:{cid}", Context.ConnectionId)
+            .SendAsync("UserTyping", cid.ToString(), uid.ToString(), isTyping, sender?.DisplayName ?? "User");
     }
 
     public async Task MarkReadAsync(string chatId, string messageId)

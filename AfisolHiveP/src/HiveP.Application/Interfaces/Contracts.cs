@@ -83,9 +83,12 @@ public interface IAccessKeyStore
 {
     Task<IReadOnlyList<AgentAccessKey>> GetAccessKeysAsync(CancellationToken ct = default);
     Task<AgentAccessKey> CreateAccessKeyAsync(int agentId, string keyName, string expiresAt, string? secretKey = null, CancellationToken ct = default);
+    Task<AgentAccessKey?> UpdateAccessKeyAsync(int id, int agentId, string keyName, string expiresAt, string status, string? secretKey = null, CancellationToken ct = default);
     Task<string?> GetActiveSecretForAgentAsync(string agentName, CancellationToken ct = default);
-    Task RevokeAccessKeyAsync(int id, CancellationToken ct = default);
-    Task DeleteAccessKeyAsync(int id, CancellationToken ct = default);
+    Task<AccessKeySecretRecord?> GetAccessKeySecretRecordAsync(int keyId, CancellationToken ct = default);
+    Task<IReadOnlyList<AccessKeySecretRecord>> GetActiveAccessKeySecretsAsync(CancellationToken ct = default);
+    Task<bool> RevokeAccessKeyAsync(int id, CancellationToken ct = default);
+    Task<bool> DeleteAccessKeyAsync(int id, CancellationToken ct = default);
 }
 
 public interface IScopeEnforcer
@@ -96,4 +99,50 @@ public interface IScopeEnforcer
     Task<ScopeEvaluationResult> EnforceAgentPromptAsync(int initiatorUserId, string agentName, string prompt, CancellationToken ct = default);
     Task<ScopeEvaluationResult> EnforceAgentToolAsync(int initiatorUserId, string callingAgentName, string toolName, string actionSummary, string? targetAgentName = null, CancellationToken ct = default);
     Task<string> GetAgentScopeSummaryAsync(string agentName, CancellationToken ct = default);
+}
+
+public interface IMcpToolStore
+{
+    Task<IReadOnlyList<McpServerDefinition>> GetMcpServersAsync(CancellationToken ct = default);
+    Task<McpServerDefinition?> UpsertMcpServerAsync(McpServerDefinition server, CancellationToken ct = default);
+    Task<bool> UpdateMcpServerHealthAsync(int id, string status, string healthStatus, string lastSyncedAt, CancellationToken ct = default);
+    Task<bool> DeleteMcpServerAsync(int id, CancellationToken ct = default);
+    Task<IReadOnlyList<McpToolDefinition>> GetMcpToolsAsync(CancellationToken ct = default);
+    Task<McpToolDefinition?> UpsertMcpToolAsync(McpToolDefinition tool, CancellationToken ct = default);
+    Task<McpToolDefinition?> UpsertSyncedMcpToolAsync(int serverId, string sourceName, string toolName, string description, string inputSchemaJson, string defaultModule, string allowedAgentsCsv, CancellationToken ct = default);
+    Task SetToolAgentBindingsAsync(int toolId, IEnumerable<int> agentIds, CancellationToken ct = default);
+    Task<bool> DeleteMcpToolAsync(int id, CancellationToken ct = default);
+}
+
+public interface IMcpRuntimeService
+{
+    Task<McpServerTestSyncResult?> TestAndSyncServerAsync(int serverId, CancellationToken ct = default);
+    Task<McpToolExecutionResult> InvokeMcpToolAsync(int toolId, System.Text.Json.JsonElement arguments, int initiatorUserId, string callingAgentName, bool userConfirmed, CancellationToken ct = default);
+    Task<McpToolExecutionResult> InvokeMcpToolByNameAsync(string toolName, System.Text.Json.JsonElement arguments, int initiatorUserId, string callingAgentName, bool userConfirmed, CancellationToken ct = default);
+    Task<McpBearerAuthContext?> AuthenticateMcpBearerAsync(string rawToken, CancellationToken ct = default);
+    Task<McpToolExecutionResult> ExecuteInboundHiveToolAsync(McpBearerAuthContext authContext, string toolName, System.Text.Json.JsonElement arguments, CancellationToken ct = default);
+}
+
+public interface IConnectorSecretProtector
+{
+    string Protect(string plaintext);
+    string Unprotect(string ciphertext);
+}
+
+public interface IConnectorStore
+{
+    Task<IReadOnlyList<ConnectorApiDefinition>> GetConnectorApisAsync(CancellationToken ct = default);
+    Task<ConnectorApiDefinition?> UpsertConnectorApiAsync(ConnectorApiDefinition api, CancellationToken ct = default);
+    Task<bool> UpdateConnectorApiHealthAsync(int id, string status, string healthStatus, CancellationToken ct = default);
+    Task<string?> GetConnectorApiSecretAsync(int id, CancellationToken ct = default);
+    Task<bool> DeleteConnectorApiAsync(int id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<ConnectorDataSourceDefinition>> GetConnectorDataSourcesAsync(CancellationToken ct = default);
+    Task<ConnectorDataSourceDefinition?> UpsertConnectorDataSourceAsync(ConnectorDataSourceDefinition ds, CancellationToken ct = default);
+    Task<IReadOnlyList<ConnectorTableMapping>> GetConnectorTableMappingsAsync(int dataSourceId, CancellationToken ct = default);
+    Task SetConnectorTableMappingsAsync(int dataSourceId, IEnumerable<ConnectorTableMapping> mappings, CancellationToken ct = default);
+    Task<bool> UpdateConnectorDataSourceSyncStatusAsync(int id, string status, string lastSyncStatus, long rowsSynced, string startedAt, string completedAt, string logStatus, string logMessage, CancellationToken ct = default);
+    Task<IReadOnlyList<ConnectorSyncLog>> GetConnectorSyncLogsAsync(int dataSourceId, CancellationToken ct = default);
+    Task<(string? SourcePasswordCiphertext, string? TargetPasswordCiphertext)?> GetConnectorDataSourceSecretsAsync(int id, CancellationToken ct = default);
+    Task<bool> DeleteConnectorDataSourceAsync(int id, CancellationToken ct = default);
 }

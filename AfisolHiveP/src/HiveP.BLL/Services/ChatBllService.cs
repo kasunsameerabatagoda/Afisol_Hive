@@ -41,10 +41,6 @@ public sealed class ChatBllService
     public async Task<Chat> CreateChatAsync(ChatType type, string name, int creatorId, IEnumerable<int> memberIds, CancellationToken ct = default)
     {
         var chat = await _store.CreateChatAsync(type, name, creatorId, memberIds, ct);
-        if (_spRepo is not null)
-        {
-            await _spRepo.CreateChatAsync(chat.Id, type, name, creatorId, memberIds.ToArray(), ct);
-        }
         return await ProjectChatForUserAsync(chat, creatorId, ct);
     }
 

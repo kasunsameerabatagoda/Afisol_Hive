@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using HiveP.Application.DTOs;
 using HiveP.Application.Interfaces;
 using HiveP.DAL.Repositories;
+using HiveP.Domain.Entities;
 
 namespace HiveP.BLL.Services;
 
@@ -13,11 +14,13 @@ public sealed class ScopeEnforcer : IScopeEnforcer
 {
     private readonly PermissionBllService _permBll;
     private readonly PermissionDalRepository? _dal;
+    private readonly McpToolBllService? _mcpToolBll;
 
-    public ScopeEnforcer(PermissionBllService permBll, PermissionDalRepository? dal = null)
+    public ScopeEnforcer(PermissionBllService permBll, PermissionDalRepository? dal = null, McpToolBllService? mcpToolBll = null)
     {
         _permBll = permBll;
         _dal = dal;
+        _mcpToolBll = mcpToolBll;
     }
 
     public Task<bool> IsAdminAsync(int userId, CancellationToken ct = default)
@@ -106,6 +109,40 @@ public sealed class ScopeEnforcer : IScopeEnforcer
             return new ScopeEvaluationResult(true, "", "InMemory tool allow.");
 
         var (dept, mod, cap) = MapToolRequirement(toolName, actionSummary);
+        var (summaryDept, summaryMod, _) = ClassifyRequest(actionSummary);
+
+        McpToolDefinition? catalogTool = null;
+        string? catalogDept = null;
+        if (_mcpToolBll is not null)
+        {
+            var catalogTools = await _mcpToolBll.GetToolsAsync(ct);
+            catalogTool = catalogTools.FirstOrDefault(t => string.Equals(t.ToolName, toolName, StringComparison.OrdinalIgnoreCase));
+            if (catalogTool is not null)
+            {
+                catalogDept = ModuleKeyToDepartment(catalogTool.ModuleKey);
+                if (catalogDept is not null)
+                {
+                    dept = catalogDept;
+                    mod = catalogTool.ModuleKey;
+                    cap = !string.IsNullOrWhiteSpace(catalogTool.RequiredCapability) ? catalogTool.RequiredCapability : cap;
+                }
+                else if (summaryDept is not null)
+                {
+                    dept = summaryDept;
+                    mod = summaryMod;
+                    cap = !string.IsNullOrWhiteSpace(catalogTool.RequiredCapability) ? catalogTool.RequiredCapability : cap;
+                }
+                else
+                {
+                    mod = !string.IsNullOrWhiteSpace(catalogTool.ModuleKey) ? catalogTool.ModuleKey : mod;
+                    cap = !string.IsNullOrWhiteSpace(catalogTool.RequiredCapability) ? catalogTool.RequiredCapability : cap;
+                }
+            }
+        }
+
+        var hasDistinctSummaryDept = catalogDept is not null &&
+            summaryDept is not null &&
+            !string.Equals(summaryDept, catalogDept, StringComparison.OrdinalIgnoreCase);
 
         // 1. Check Initiator Human User (N3)
         if (initiatorUserId > 0)
@@ -114,6 +151,14 @@ public sealed class ScopeEnforcer : IScopeEnforcer
                 "User", initiatorUserId, initiatorUserId, dept, mod, cap, $"Tool {toolName}: {actionSummary}", dryRun: false, ct);
             if (!userRes.IsAllowed)
                 return userRes;
+
+            if (hasDistinctSummaryDept)
+            {
+                var userSummaryRes = await _dal.CheckAndLogScopeAsync(
+                    "User", initiatorUserId, initiatorUserId, summaryDept, summaryMod, cap, $"Tool {toolName}: {actionSummary}", dryRun: false, ct);
+                if (!userSummaryRes.IsAllowed)
+                    return userSummaryRes;
+            }
         }
 
         // 2. Check Calling Agent
@@ -130,6 +175,61 @@ public sealed class ScopeEnforcer : IScopeEnforcer
             "Agent", callingAgentId.Value, initiatorUserId, dept, mod, cap, $"Tool {toolName}: {actionSummary}", dryRun: false, ct);
         if (!callingRes.IsAllowed)
             return callingRes;
+
+        if (hasDistinctSummaryDept)
+        {
+            var callingSummaryRes = await _dal.CheckAndLogScopeAsync(
+                "Agent", callingAgentId.Value, initiatorUserId, summaryDept, summaryMod, cap, $"Tool {toolName}: {actionSummary}", dryRun: false, ct);
+            if (!callingSummaryRes.IsAllowed)
+                return callingSummaryRes;
+        }
+
+        if (catalogTool is not null)
+        {
+            if (!catalogTool.Enabled)
+            {
+                await _dal.CheckAndLogScopeAsync(
+                    "Agent",
+                    callingAgentId.Value,
+                    initiatorUserId,
+                    dept,
+                    mod,
+                    cap,
+                    $"Blocked disabled tool {toolName}: {actionSummary}",
+                    dryRun: false,
+                    ct);
+                return new ScopeEvaluationResult(
+                    false,
+                    $"Tools & MCP Policy: Tool '{catalogTool.ToolName}' is currently disabled.",
+                    $"Tool '{catalogTool.ToolName}' is disabled in Tools & MCP catalog.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(catalogTool.AssignedAgentsCsv))
+            {
+                var assigned = catalogTool.AssignedAgentsCsv
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var agentAllowed = assigned.Any(a =>
+                    string.Equals(a, callingAgentName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    (string.Equals(callingAgentName.Trim(), "Sam", StringComparison.OrdinalIgnoreCase) && string.Equals(a, "BOB", StringComparison.OrdinalIgnoreCase)));
+                if (!agentAllowed)
+                {
+                    await _dal.CheckAndLogScopeAsync(
+                        "Agent",
+                        callingAgentId.Value,
+                        initiatorUserId,
+                        dept,
+                        mod,
+                        cap,
+                        $"Blocked unassigned tool {toolName} for {callingAgentName}: {actionSummary}",
+                        dryRun: false,
+                        ct);
+                    return new ScopeEvaluationResult(
+                        false,
+                        $"Tools & MCP Policy: Agent '{callingAgentName}' is not assigned to tool '{catalogTool.ToolName}'.",
+                        $"Agent '{callingAgentName}' is not bound to tool '{catalogTool.ToolName}'.");
+                }
+            }
+        }
 
         // 3. On send_message delegation, prevent strict agent -> wider agent confused deputy (N3)
         if (!string.IsNullOrWhiteSpace(targetAgentName))
@@ -260,8 +360,9 @@ public sealed class ScopeEnforcer : IScopeEnforcer
             };
             var deptCap = lowerTool switch
             {
-                "create_task" => "create",
-                "update_task" => "update",
+                "create_task" or "hive_create_task" => "create",
+                "update_task" or "hive_update_task" => "update",
+                "hive_list_tasks" or "hive_list_agents" => "read",
                 _ => "executeTools"
             };
             return (dept, deptMod, deptCap);
@@ -269,11 +370,22 @@ public sealed class ScopeEnforcer : IScopeEnforcer
 
         return lowerTool switch
         {
-            "create_task" => (null, "tasks", "create"),
-            "update_task" or "delete_task" => (null, "tasks", "update"),
+            "create_task" or "hive_create_task" => (null, "tasks", "create"),
+            "update_task" or "delete_task" or "hive_update_task" => (null, "tasks", "update"),
+            "hive_list_tasks" => (null, "tasks", "read"),
+            "hive_list_agents" => (null, "chat_files", "read"),
             "optimize_workload" => (null, "tasks", "executeTools"),
-            "send_message" => (null, "chat_files", "executeTools"),
+            "send_message" or "hive_send_agent_message" => (null, "chat_files", "executeTools"),
             _ => (null, "chat_files", "executeTools")
         };
     }
+
+    private static string? ModuleKeyToDepartment(string? moduleKey) => (moduleKey ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "hr" => "HR Department",
+        "finance" => "Finance Department",
+        "it" => "IT Department",
+        "marketing" => "Marketing Department",
+        _ => null
+    };
 }

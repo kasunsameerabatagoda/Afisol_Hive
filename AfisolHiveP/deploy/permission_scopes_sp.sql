@@ -814,3 +814,1454 @@ AS $$
     WHERE cm."UserId" = p_user_id
     ORDER BY c."UpdatedAt" DESC, c."Id" DESC;
 $$;
+
+-- 3.10 AI Agents CRUD Stored Procedures & Functions
+CREATE OR REPLACE FUNCTION public.fn_get_agents()
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "AgentType" text,
+    "OwnerName" text,
+    "Description" text,
+    "Provider" text,
+    "EndpointUrl" text,
+    "IsEnabled" boolean
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        a."Id"::int AS "Id",
+        a."Name"::text AS "Name",
+        a."AgentType"::text AS "AgentType",
+        a."OwnerName"::text AS "OwnerName",
+        a."Description"::text AS "Description",
+        a."Provider"::text AS "Provider",
+        a."EndpointUrl"::text AS "EndpointUrl",
+        a."IsEnabled"::boolean AS "IsEnabled"
+    FROM public.agents a
+    ORDER BY a."Name";
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_agent(
+    p_id int,
+    p_name text,
+    p_agent_type text,
+    p_owner_name text,
+    p_description text,
+    p_provider text,
+    p_endpoint_url text,
+    p_is_enabled boolean
+)
+RETURNS int
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_id int;
+BEGIN
+    IF COALESCE(p_id, 0) <= 0 THEN
+        INSERT INTO public.agents (
+            "Name",
+            "AgentType",
+            "OwnerName",
+            "Description",
+            "Provider",
+            "EndpointUrl",
+            "IsEnabled"
+        )
+        VALUES (
+            trim(coalesce(p_name, '')),
+            coalesce(nullif(trim(p_agent_type), ''), 'System Agent'),
+            coalesce(nullif(trim(p_owner_name), ''), 'Kasun'),
+            coalesce(p_description, ''),
+            coalesce(nullif(trim(p_provider), ''), 'AFISOL AI'),
+            coalesce(trim(p_endpoint_url), ''),
+            coalesce(p_is_enabled, true)
+        )
+        RETURNING "Id" INTO v_id;
+    ELSE
+        UPDATE public.agents
+        SET
+            "Name" = trim(coalesce(p_name, '')),
+            "AgentType" = coalesce(nullif(trim(p_agent_type), ''), 'System Agent'),
+            "OwnerName" = coalesce(nullif(trim(p_owner_name), ''), 'Kasun'),
+            "Description" = coalesce(p_description, ''),
+            "Provider" = coalesce(nullif(trim(p_provider), ''), 'AFISOL AI'),
+            "EndpointUrl" = coalesce(trim(p_endpoint_url), ''),
+            "IsEnabled" = coalesce(p_is_enabled, true)
+        WHERE "Id" = p_id
+        RETURNING "Id" INTO v_id;
+    END IF;
+
+    RETURN COALESCE(v_id, 0);
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_agent(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.agents WHERE "Id" = p_id;
+END;
+$$;
+
+-- 3.11 Agent Access Keys CRUD Stored Procedures & Functions
+CREATE OR REPLACE FUNCTION public.fn_get_access_keys()
+RETURNS TABLE (
+    "Id" int,
+    "AgentId" int,
+    "AgentName" text,
+    "AgentDescription" text,
+    "KeyName" text,
+    "TokenPreview" text,
+    "CreatedAt" text,
+    "ExpiresAt" text,
+    "Status" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        k."Id"::int AS "Id",
+        k."AgentId"::int AS "AgentId",
+        k."AgentName"::text AS "AgentName",
+        k."AgentDescription"::text AS "AgentDescription",
+        k."KeyName"::text AS "KeyName",
+        k."TokenPreview"::text AS "TokenPreview",
+        k."CreatedAt"::text AS "CreatedAt",
+        k."ExpiresAt"::text AS "ExpiresAt",
+        k."Status"::text AS "Status"
+    FROM public.agent_access_keys k
+    ORDER BY k."Id" DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_access_key(
+    p_id int,
+    p_agent_id int,
+    p_agent_name text,
+    p_agent_description text,
+    p_key_name text,
+    p_token_preview text,
+    p_secret_key text,
+    p_created_at text,
+    p_expires_at text,
+    p_status text
+)
+RETURNS TABLE (
+    "Id" int,
+    "AgentId" int,
+    "AgentName" text,
+    "AgentDescription" text,
+    "KeyName" text,
+    "TokenPreview" text,
+    "CreatedAt" text,
+    "ExpiresAt" text,
+    "Status" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_agent_name text;
+    v_agent_desc text;
+    v_secret text := NULLIF(BTRIM(COALESCE(p_secret_key, '')), '');
+    v_preview text := NULLIF(BTRIM(COALESCE(p_token_preview, '')), '');
+    v_key_name text := BTRIM(COALESCE(p_key_name, ''));
+    v_created text := COALESCE(NULLIF(BTRIM(COALESCE(p_created_at, '')), ''), to_char(now() AT TIME ZONE 'UTC', 'MM/DD/YYYY, HH12:MI AM'));
+    v_expires text := BTRIM(COALESCE(p_expires_at, ''));
+    v_status text := CASE WHEN LOWER(BTRIM(COALESCE(p_status, ''))) = 'revoked' THEN 'Revoked' ELSE 'Active' END;
+BEGIN
+    SELECT a."Name", a."Description"
+    INTO v_agent_name, v_agent_desc
+    FROM public.agents a
+    WHERE a."Id" = p_agent_id
+    LIMIT 1;
+
+    v_agent_name := COALESCE(NULLIF(BTRIM(v_agent_name), ''), NULLIF(BTRIM(COALESCE(p_agent_name, '')), ''), 'AI Agent');
+    v_agent_desc := COALESCE(v_agent_desc, p_agent_description, '');
+
+    IF p_id IS NULL OR p_id <= 0 THEN
+        RETURN QUERY
+        INSERT INTO public.agent_access_keys AS k (
+            "AgentId",
+            "AgentName",
+            "AgentDescription",
+            "KeyName",
+            "TokenPreview",
+            "SecretKey",
+            "CreatedAt",
+            "ExpiresAt",
+            "Status"
+        )
+        VALUES (
+            p_agent_id,
+            v_agent_name,
+            v_agent_desc,
+            v_key_name,
+            COALESCE(v_preview, ''),
+            v_secret,
+            v_created,
+            v_expires,
+            v_status
+        )
+        RETURNING
+            k."Id"::int,
+            k."AgentId"::int,
+            k."AgentName"::text,
+            k."AgentDescription"::text,
+            k."KeyName"::text,
+            k."TokenPreview"::text,
+            k."CreatedAt"::text,
+            k."ExpiresAt"::text,
+            k."Status"::text;
+    ELSE
+        RETURN QUERY
+        UPDATE public.agent_access_keys AS k
+        SET
+            "AgentId" = p_agent_id,
+            "AgentName" = v_agent_name,
+            "AgentDescription" = v_agent_desc,
+            "KeyName" = v_key_name,
+            "TokenPreview" = CASE WHEN v_secret IS NULL THEN k."TokenPreview" ELSE COALESCE(v_preview, k."TokenPreview") END,
+            "SecretKey" = CASE WHEN v_secret IS NULL THEN k."SecretKey" ELSE v_secret END,
+            "ExpiresAt" = v_expires,
+            "Status" = v_status
+        WHERE k."Id" = p_id
+        RETURNING
+            k."Id"::int,
+            k."AgentId"::int,
+            k."AgentName"::text,
+            k."AgentDescription"::text,
+            k."KeyName"::text,
+            k."TokenPreview"::text,
+            k."CreatedAt"::text,
+            k."ExpiresAt"::text,
+            k."Status"::text;
+    END IF;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_revoke_access_key(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE public.agent_access_keys
+    SET "Status" = 'Revoked'
+    WHERE "Id" = p_id;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_access_key(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.agent_access_keys WHERE "Id" = p_id;
+END;
+$$;
+
+-- =========================================================================================
+-- 4. Tools & MCP Tables, Seed Data & Stored Procedures / Functions
+-- =========================================================================================
+
+CREATE TABLE IF NOT EXISTS public.mcp_servers (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "Name" text NOT NULL,
+    "Transport" text NOT NULL DEFAULT 'Streamable HTTP',
+    "EndpointOrCommand" text NOT NULL,
+    "AccessKeyId" integer NULL,
+    "DefaultModule" text NOT NULL DEFAULT 'tasks',
+    "TimeoutSeconds" integer NOT NULL DEFAULT 30,
+    "Status" text NOT NULL DEFAULT 'Disconnected',
+    "HealthStatus" text NOT NULL DEFAULT 'Not verified',
+    "LastSyncedAt" text NOT NULL DEFAULT '',
+    "Description" text NOT NULL DEFAULT '',
+    "AllowedAgents" text NOT NULL DEFAULT '',
+    "CreatedAt" text NOT NULL DEFAULT '',
+    "UpdatedAt" text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS public.mcp_tools (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "ServerId" integer NULL,
+    "ToolName" text NOT NULL,
+    "SourceType" text NOT NULL DEFAULT 'Custom Webhook Tool',
+    "SourceName" text NOT NULL DEFAULT 'Custom Webhook Tool',
+    "ModuleKey" text NOT NULL DEFAULT 'tasks',
+    "RequiredCapability" text NOT NULL DEFAULT 'executeTools',
+    "ApprovalPolicy" text NOT NULL DEFAULT 'Require User Confirmation in Chat',
+    "InputSchemaJson" text NOT NULL DEFAULT '{}',
+    "Description" text NOT NULL DEFAULT '',
+    "IsSystemTool" boolean NOT NULL DEFAULT false,
+    "Enabled" boolean NOT NULL DEFAULT true,
+    "CreatedAt" text NOT NULL DEFAULT '',
+    "UpdatedAt" text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS public.agent_tool_bindings (
+    "AgentId" integer NOT NULL,
+    "ToolId" integer NOT NULL,
+    CONSTRAINT pk_agent_tool_bindings PRIMARY KEY ("AgentId", "ToolId")
+);
+
+DO $$
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_seq text;
+BEGIN
+    v_seq := pg_get_serial_sequence('public.mcp_servers', 'Id');
+    IF v_seq IS NOT NULL THEN
+        PERFORM setval(v_seq, GREATEST(COALESCE((SELECT MAX("Id") FROM public.mcp_servers), 1), 1), true);
+    END IF;
+
+    v_seq := pg_get_serial_sequence('public.mcp_tools', 'Id');
+    IF v_seq IS NOT NULL THEN
+        PERFORM setval(v_seq, GREATEST(COALESCE((SELECT MAX("Id") FROM public.mcp_tools), 1), 1), true);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'create_task') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'create_task', 'Built-in ERP', 'Built-in ERP', 'tasks', 'create', 'Auto-Execute if Scoped', '{"type":"object","properties":{"title":{"type":"string"},"priority":{"type":"string"},"assignee_name":{"type":"string"}},"required":["title"]}', 'Create a new ERP task with assignee, priority, and due date', true, true, v_now, v_now);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'update_task') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'update_task', 'Built-in ERP', 'Built-in ERP', 'tasks', 'update', 'Auto-Execute if Scoped', '{"type":"object","properties":{"task_title":{"type":"string"},"status":{"type":"string"}},"required":["task_title"]}', 'Update task status or assignee', true, true, v_now, v_now);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'delete_task') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'delete_task', 'Built-in ERP', 'Built-in ERP', 'tasks', 'update', 'Require User Confirmation in Chat', '{"type":"object","properties":{"task_title":{"type":"string"}},"required":["task_title"]}', 'Delete an existing ERP project task by title', true, true, v_now, v_now);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'send_message') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'send_message', 'Built-in ERP', 'Built-in ERP', 'chat_files', 'executeTools', 'Auto-Execute if Scoped', '{"type":"object","properties":{"recipient_name":{"type":"string"},"message":{"type":"string"}},"required":["recipient_name","message"]}', 'Send a direct chat message to a team member or agent', true, true, v_now, v_now);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'optimize_workload') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'optimize_workload', 'Built-in ERP', 'Built-in ERP', 'tasks', 'executeTools', 'Auto-Execute if Scoped', '{"type":"object","properties":{"department":{"type":"string"}}}', 'Rebalance overdue and high-load employee task assignments', true, true, v_now, v_now);
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.mcp_tools WHERE lower("ToolName") = 'read_attachment') THEN
+        INSERT INTO public.mcp_tools ("ServerId", "ToolName", "SourceType", "SourceName", "ModuleKey", "RequiredCapability", "ApprovalPolicy", "InputSchemaJson", "Description", "IsSystemTool", "Enabled", "CreatedAt", "UpdatedAt")
+        VALUES (NULL, 'read_attachment', 'Built-in ERP', 'Built-in ERP', 'chat_files', 'accessFiles', 'Read-Only Safe', '{"type":"object","properties":{"attachmentId":{"type":"string"}},"required":["attachmentId"]}', 'Analyze attached PDF, image, or document files in chat', true, true, v_now, v_now);
+    END IF;
+
+    -- Seed initial agent_tool_bindings for built-in tools when agents exist
+    INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+    SELECT a."Id", t."Id"
+    FROM public.agents a
+    INNER JOIN public.mcp_tools t ON lower(t."ToolName") IN ('create_task', 'update_task', 'delete_task', 'send_message', 'optimize_workload', 'read_attachment')
+    WHERE lower(trim(a."Name")) IN ('bob', 'gemini')
+      AND NOT (lower(trim(a."Name")) = 'gemini' AND lower(t."ToolName") IN ('delete_task', 'optimize_workload'))
+    ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+
+    INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+    SELECT a."Id", t."Id"
+    FROM public.agents a
+    INNER JOIN public.mcp_tools t ON lower(t."ToolName") IN ('create_task', 'optimize_workload')
+    WHERE lower(trim(a."Name")) = 'business analyst agent'
+    ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+
+    INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+    SELECT a."Id", t."Id"
+    FROM public.agents a
+    INNER JOIN public.mcp_tools t ON lower(t."ToolName") = 'send_message'
+    WHERE lower(trim(a."Name")) = 'dos'
+    ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+
+    INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+    SELECT a."Id", t."Id"
+    FROM public.agents a
+    INNER JOIN public.mcp_tools t ON lower(t."ToolName") = 'read_attachment'
+    WHERE lower(trim(a."Name")) IN ('hr agent', 'finance agent')
+    ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_mcp_servers()
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Transport" text,
+    "EndpointOrCommand" text,
+    "AccessKeyId" int,
+    "AccessKeyName" text,
+    "DefaultModule" text,
+    "TimeoutSeconds" int,
+    "Status" text,
+    "HealthStatus" text,
+    "LastSyncedAt" text,
+    "Description" text,
+    "AllowedAgents" text,
+    "ToolCount" int,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        s."Id"::int AS "Id",
+        s."Name"::text AS "Name",
+        s."Transport"::text AS "Transport",
+        s."EndpointOrCommand"::text AS "EndpointOrCommand",
+        s."AccessKeyId"::int AS "AccessKeyId",
+        COALESCE(k."KeyName", 'None')::text AS "AccessKeyName",
+        s."DefaultModule"::text AS "DefaultModule",
+        s."TimeoutSeconds"::int AS "TimeoutSeconds",
+        s."Status"::text AS "Status",
+        s."HealthStatus"::text AS "HealthStatus",
+        s."LastSyncedAt"::text AS "LastSyncedAt",
+        s."Description"::text AS "Description",
+        s."AllowedAgents"::text AS "AllowedAgents",
+        (SELECT COUNT(*)::int FROM public.mcp_tools t WHERE t."ServerId" = s."Id") AS "ToolCount",
+        s."CreatedAt"::text AS "CreatedAt",
+        s."UpdatedAt"::text AS "UpdatedAt"
+    FROM public.mcp_servers s
+    LEFT JOIN public.agent_access_keys k ON k."Id" = s."AccessKeyId"
+    ORDER BY s."Id" DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_mcp_server(
+    p_id int,
+    p_name text,
+    p_transport text,
+    p_endpoint_or_command text,
+    p_access_key_id int,
+    p_default_module text,
+    p_timeout_seconds int,
+    p_status text,
+    p_description text,
+    p_allowed_agents text
+)
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Transport" text,
+    "EndpointOrCommand" text,
+    "AccessKeyId" int,
+    "AccessKeyName" text,
+    "DefaultModule" text,
+    "TimeoutSeconds" int,
+    "Status" text,
+    "HealthStatus" text,
+    "LastSyncedAt" text,
+    "Description" text,
+    "AllowedAgents" text,
+    "ToolCount" int,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_id int;
+BEGIN
+    IF COALESCE(p_id, 0) <= 0 THEN
+        INSERT INTO public.mcp_servers (
+            "Name",
+            "Transport",
+            "EndpointOrCommand",
+            "AccessKeyId",
+            "DefaultModule",
+            "TimeoutSeconds",
+            "Status",
+            "HealthStatus",
+            "LastSyncedAt",
+            "Description",
+            "AllowedAgents",
+            "CreatedAt",
+            "UpdatedAt"
+        )
+        VALUES (
+            BTRIM(COALESCE(p_name, '')),
+            COALESCE(NULLIF(BTRIM(p_transport), ''), 'Streamable HTTP'),
+            BTRIM(COALESCE(p_endpoint_or_command, '')),
+            CASE WHEN COALESCE(p_access_key_id, 0) > 0 THEN p_access_key_id ELSE NULL END,
+            COALESCE(NULLIF(BTRIM(p_default_module), ''), 'tasks'),
+            GREATEST(5, LEAST(COALESCE(p_timeout_seconds, 30), 120)),
+            COALESCE(NULLIF(BTRIM(p_status), ''), 'Disconnected'),
+            'Not verified',
+            '',
+            COALESCE(p_description, ''),
+            COALESCE(p_allowed_agents, ''),
+            v_now,
+            v_now
+        )
+        RETURNING "Id" INTO v_id;
+    ELSE
+        UPDATE public.mcp_servers
+        SET
+            "Name" = BTRIM(COALESCE(p_name, '')),
+            "Transport" = COALESCE(NULLIF(BTRIM(p_transport), ''), 'Streamable HTTP'),
+            "EndpointOrCommand" = BTRIM(COALESCE(p_endpoint_or_command, '')),
+            "AccessKeyId" = CASE WHEN COALESCE(p_access_key_id, 0) > 0 THEN p_access_key_id ELSE NULL END,
+            "DefaultModule" = COALESCE(NULLIF(BTRIM(p_default_module), ''), 'tasks'),
+            "TimeoutSeconds" = GREATEST(5, LEAST(COALESCE(p_timeout_seconds, 30), 120)),
+            "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+            "Description" = COALESCE(p_description, ''),
+            "AllowedAgents" = COALESCE(p_allowed_agents, ''),
+            "UpdatedAt" = v_now
+        WHERE "Id" = p_id
+        RETURNING "Id" INTO v_id;
+    END IF;
+
+    IF v_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM public.fn_get_mcp_servers() gs WHERE gs."Id" = v_id;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_update_mcp_server_health(
+    p_id int,
+    p_status text,
+    p_health_status text,
+    p_last_synced_at text
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE public.mcp_servers
+    SET
+        "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+        "HealthStatus" = COALESCE(p_health_status, ''),
+        "LastSyncedAt" = COALESCE(p_last_synced_at, ''),
+        "UpdatedAt" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"')
+    WHERE "Id" = p_id;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_mcp_server(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.agent_tool_bindings
+    WHERE "ToolId" IN (SELECT t."Id" FROM public.mcp_tools t WHERE t."ServerId" = p_id);
+
+    DELETE FROM public.mcp_tools WHERE "ServerId" = p_id;
+    DELETE FROM public.mcp_servers WHERE "Id" = p_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_mcp_tools()
+RETURNS TABLE (
+    "Id" int,
+    "ServerId" int,
+    "ToolName" text,
+    "SourceType" text,
+    "SourceName" text,
+    "ModuleKey" text,
+    "RequiredCapability" text,
+    "ApprovalPolicy" text,
+    "InputSchemaJson" text,
+    "Description" text,
+    "IsSystemTool" boolean,
+    "Enabled" boolean,
+    "AssignedAgents" text,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        t."Id"::int AS "Id",
+        t."ServerId"::int AS "ServerId",
+        t."ToolName"::text AS "ToolName",
+        t."SourceType"::text AS "SourceType",
+        COALESCE(s."Name", t."SourceName")::text AS "SourceName",
+        t."ModuleKey"::text AS "ModuleKey",
+        t."RequiredCapability"::text AS "RequiredCapability",
+        t."ApprovalPolicy"::text AS "ApprovalPolicy",
+        t."InputSchemaJson"::text AS "InputSchemaJson",
+        t."Description"::text AS "Description",
+        t."IsSystemTool"::boolean AS "IsSystemTool",
+        t."Enabled"::boolean AS "Enabled",
+        COALESCE(STRING_AGG(a."Name", ', ' ORDER BY a."Name"), '')::text AS "AssignedAgents",
+        t."CreatedAt"::text AS "CreatedAt",
+        t."UpdatedAt"::text AS "UpdatedAt"
+    FROM public.mcp_tools t
+    LEFT JOIN public.mcp_servers s ON s."Id" = t."ServerId"
+    LEFT JOIN public.agent_tool_bindings b ON b."ToolId" = t."Id"
+    LEFT JOIN public.agents a ON a."Id" = b."AgentId"
+    GROUP BY t."Id", s."Name"
+    ORDER BY t."IsSystemTool" DESC, t."ToolName";
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_mcp_tool(
+    p_id int,
+    p_server_id int,
+    p_tool_name text,
+    p_source_type text,
+    p_source_name text,
+    p_module_key text,
+    p_required_capability text,
+    p_approval_policy text,
+    p_input_schema_json text,
+    p_description text,
+    p_enabled boolean
+)
+RETURNS TABLE (
+    "Id" int,
+    "ServerId" int,
+    "ToolName" text,
+    "SourceType" text,
+    "SourceName" text,
+    "ModuleKey" text,
+    "RequiredCapability" text,
+    "ApprovalPolicy" text,
+    "InputSchemaJson" text,
+    "Description" text,
+    "IsSystemTool" boolean,
+    "Enabled" boolean,
+    "AssignedAgents" text,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_id int;
+    v_server_id int := CASE WHEN COALESCE(p_server_id, 0) > 0 THEN p_server_id ELSE NULL END;
+    v_server_name text;
+    v_source_name text;
+BEGIN
+    IF v_server_id IS NOT NULL THEN
+        SELECT s."Name" INTO v_server_name FROM public.mcp_servers s WHERE s."Id" = v_server_id LIMIT 1;
+    END IF;
+    v_source_name := COALESCE(NULLIF(BTRIM(v_server_name), ''), NULLIF(BTRIM(COALESCE(p_source_name, '')), ''), NULLIF(BTRIM(COALESCE(p_source_type, '')), ''), 'Custom Webhook Tool');
+
+    IF COALESCE(p_id, 0) <= 0 THEN
+        INSERT INTO public.mcp_tools (
+            "ServerId",
+            "ToolName",
+            "SourceType",
+            "SourceName",
+            "ModuleKey",
+            "RequiredCapability",
+            "ApprovalPolicy",
+            "InputSchemaJson",
+            "Description",
+            "IsSystemTool",
+            "Enabled",
+            "CreatedAt",
+            "UpdatedAt"
+        )
+        VALUES (
+            v_server_id,
+            BTRIM(COALESCE(p_tool_name, '')),
+            COALESCE(NULLIF(BTRIM(p_source_type), ''), 'Custom Webhook Tool'),
+            v_source_name,
+            COALESCE(NULLIF(BTRIM(p_module_key), ''), 'tasks'),
+            COALESCE(NULLIF(BTRIM(p_required_capability), ''), 'executeTools'),
+            COALESCE(NULLIF(BTRIM(p_approval_policy), ''), 'Require User Confirmation in Chat'),
+            COALESCE(NULLIF(BTRIM(p_input_schema_json), ''), '{}'),
+            COALESCE(p_description, ''),
+            false,
+            COALESCE(p_enabled, true),
+            v_now,
+            v_now
+        )
+        RETURNING "Id" INTO v_id;
+    ELSE
+        UPDATE public.mcp_tools
+        SET
+            "ServerId" = CASE WHEN "IsSystemTool" THEN NULL ELSE v_server_id END,
+            "ToolName" = CASE WHEN "IsSystemTool" THEN "ToolName" ELSE BTRIM(COALESCE(p_tool_name, '')) END,
+            "SourceType" = CASE WHEN "IsSystemTool" THEN 'Built-in ERP' ELSE COALESCE(NULLIF(BTRIM(p_source_type), ''), "SourceType") END,
+            "SourceName" = CASE WHEN "IsSystemTool" THEN 'Built-in ERP' ELSE v_source_name END,
+            "ModuleKey" = COALESCE(NULLIF(BTRIM(p_module_key), ''), "ModuleKey"),
+            "RequiredCapability" = COALESCE(NULLIF(BTRIM(p_required_capability), ''), "RequiredCapability"),
+            "ApprovalPolicy" = COALESCE(NULLIF(BTRIM(p_approval_policy), ''), "ApprovalPolicy"),
+            "InputSchemaJson" = COALESCE(NULLIF(BTRIM(p_input_schema_json), ''), '{}'),
+            "Description" = COALESCE(p_description, ''),
+            "Enabled" = COALESCE(p_enabled, true),
+            "UpdatedAt" = v_now
+        WHERE "Id" = p_id
+        RETURNING "Id" INTO v_id;
+    END IF;
+
+    IF v_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM public.fn_get_mcp_tools() gt WHERE gt."Id" = v_id;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_set_tool_agent_bindings(
+    p_tool_id int,
+    p_agent_ids_csv text
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.agent_tool_bindings WHERE "ToolId" = p_tool_id;
+
+    IF NULLIF(BTRIM(COALESCE(p_agent_ids_csv, '')), '') IS NOT NULL THEN
+        INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+        SELECT DISTINCT a."Id", p_tool_id
+        FROM unnest(string_to_array(p_agent_ids_csv, ',')) AS tok(val)
+        INNER JOIN public.agents a
+            ON BTRIM(tok.val) ~ '^\d+$'
+           AND a."Id" = BTRIM(tok.val)::int
+        ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+    END IF;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_mcp_tool(p_id int)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_is_system boolean;
+BEGIN
+    SELECT t."IsSystemTool" INTO v_is_system
+    FROM public.mcp_tools t
+    WHERE t."Id" = p_id;
+
+    IF v_is_system IS TRUE THEN
+        RAISE EXCEPTION 'Built-in ERP system tools cannot be deleted.';
+    END IF;
+
+    DELETE FROM public.agent_tool_bindings WHERE "ToolId" = p_id;
+    DELETE FROM public.mcp_tools WHERE "Id" = p_id;
+END;
+$$;
+
+-- =========================================================================================
+-- 5. Connectors (External APIs & Application Data Sources) Tables & Stored Procedures
+-- =========================================================================================
+
+CREATE TABLE IF NOT EXISTS public.connector_apis (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "Name" text NOT NULL,
+    "Protocol" text NOT NULL DEFAULT 'REST JSON',
+    "BaseUrl" text NOT NULL,
+    "AuthType" text NOT NULL DEFAULT 'None',
+    "AccessKeyId" integer NULL,
+    "SecretCiphertext" text NULL,
+    "AccessMode" text NOT NULL DEFAULT 'Read-Only GET',
+    "ModuleKey" text NOT NULL DEFAULT 'tasks',
+    "AllowedAgentsJson" text NOT NULL DEFAULT '[]',
+    "TimeoutSeconds" integer NOT NULL DEFAULT 30,
+    "HeadersJson" text NOT NULL DEFAULT '{}',
+    "Status" text NOT NULL DEFAULT 'Healthy',
+    "HealthStatus" text NOT NULL DEFAULT 'Not verified',
+    "Description" text NOT NULL DEFAULT '',
+    "CreatedAt" text NOT NULL DEFAULT '',
+    "UpdatedAt" text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS public.connector_data_sources (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "Name" text NOT NULL,
+    "Mode" text NOT NULL DEFAULT 'DB-to-DB Sync',
+    "ModuleKey" text NOT NULL DEFAULT 'finance',
+    "Status" text NOT NULL DEFAULT 'Healthy',
+    "SourceEngine" text NOT NULL DEFAULT 'PostgreSQL',
+    "SourceHost" text NOT NULL,
+    "SourcePort" integer NOT NULL DEFAULT 5432,
+    "SourceDatabase" text NOT NULL,
+    "SourceUsername" text NOT NULL,
+    "SourcePasswordCiphertext" text NULL,
+    "SslMode" text NOT NULL DEFAULT 'Require',
+    "AllowedAgentsJson" text NOT NULL DEFAULT '[]',
+    "TargetDestination" text NOT NULL DEFAULT 'AFISOL Hive DB',
+    "TargetEngine" text NOT NULL DEFAULT 'PostgreSQL',
+    "TargetHost" text NOT NULL DEFAULT '',
+    "TargetPort" integer NOT NULL DEFAULT 1433,
+    "TargetDatabase" text NOT NULL DEFAULT '',
+    "TargetUsername" text NOT NULL DEFAULT '',
+    "TargetPasswordCiphertext" text NULL,
+    "SyncMode" text NOT NULL DEFAULT 'Incremental Watermark',
+    "Schedule" text NOT NULL DEFAULT 'Manual',
+    "LastSyncStatus" text NOT NULL DEFAULT 'Never synced',
+    "RowsSynced" bigint NOT NULL DEFAULT 0,
+    "CreatedAt" text NOT NULL DEFAULT '',
+    "UpdatedAt" text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS public.connector_table_mappings (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "DataSourceId" integer NOT NULL,
+    "SourceTable" text NOT NULL,
+    "WatermarkColumn" text NOT NULL DEFAULT 'id',
+    "TargetTable" text NOT NULL,
+    "Enabled" boolean NOT NULL DEFAULT true
+);
+
+CREATE TABLE IF NOT EXISTS public.connector_sync_logs (
+    "Id" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    "DataSourceId" integer NOT NULL,
+    "StartedAt" text NOT NULL DEFAULT '',
+    "CompletedAt" text NOT NULL DEFAULT '',
+    "RowsSynced" bigint NOT NULL DEFAULT 0,
+    "Status" text NOT NULL DEFAULT 'Success',
+    "Message" text NOT NULL DEFAULT ''
+);
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_apis()
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Protocol" text,
+    "BaseUrl" text,
+    "AuthType" text,
+    "AccessKeyId" int,
+    "AccessKeyName" text,
+    "HasSecret" boolean,
+    "AccessMode" text,
+    "ModuleKey" text,
+    "AllowedAgentsJson" text,
+    "TimeoutSeconds" int,
+    "HeadersJson" text,
+    "Status" text,
+    "HealthStatus" text,
+    "Description" text,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        a."Id"::int AS "Id",
+        a."Name"::text AS "Name",
+        a."Protocol"::text AS "Protocol",
+        a."BaseUrl"::text AS "BaseUrl",
+        a."AuthType"::text AS "AuthType",
+        a."AccessKeyId"::int AS "AccessKeyId",
+        COALESCE(k."KeyName", 'None')::text AS "AccessKeyName",
+        (COALESCE(a."SecretCiphertext", '') <> '') AS "HasSecret",
+        a."AccessMode"::text AS "AccessMode",
+        a."ModuleKey"::text AS "ModuleKey",
+        a."AllowedAgentsJson"::text AS "AllowedAgentsJson",
+        a."TimeoutSeconds"::int AS "TimeoutSeconds",
+        a."HeadersJson"::text AS "HeadersJson",
+        a."Status"::text AS "Status",
+        a."HealthStatus"::text AS "HealthStatus",
+        a."Description"::text AS "Description",
+        a."CreatedAt"::text AS "CreatedAt",
+        a."UpdatedAt"::text AS "UpdatedAt"
+    FROM public.connector_apis a
+    LEFT JOIN public.agent_access_keys k ON k."Id" = a."AccessKeyId"
+    ORDER BY a."Id" DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_connector_api(
+    p_id int,
+    p_name text,
+    p_protocol text,
+    p_base_url text,
+    p_auth_type text,
+    p_access_key_id int,
+    p_secret_ciphertext text,
+    p_access_mode text,
+    p_module_key text,
+    p_allowed_agents_json text,
+    p_timeout_seconds int,
+    p_headers_json text,
+    p_status text,
+    p_description text
+)
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Protocol" text,
+    "BaseUrl" text,
+    "AuthType" text,
+    "AccessKeyId" int,
+    "AccessKeyName" text,
+    "HasSecret" boolean,
+    "AccessMode" text,
+    "ModuleKey" text,
+    "AllowedAgentsJson" text,
+    "TimeoutSeconds" int,
+    "HeadersJson" text,
+    "Status" text,
+    "HealthStatus" text,
+    "Description" text,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_id int;
+    v_secret text := NULLIF(BTRIM(COALESCE(p_secret_ciphertext, '')), '');
+BEGIN
+    IF COALESCE(p_id, 0) <= 0 THEN
+        INSERT INTO public.connector_apis (
+            "Name", "Protocol", "BaseUrl", "AuthType", "AccessKeyId", "SecretCiphertext",
+            "AccessMode", "ModuleKey", "AllowedAgentsJson", "TimeoutSeconds", "HeadersJson",
+            "Status", "HealthStatus", "Description", "CreatedAt", "UpdatedAt"
+        )
+        VALUES (
+            BTRIM(COALESCE(p_name, '')),
+            COALESCE(NULLIF(BTRIM(p_protocol), ''), 'REST JSON'),
+            BTRIM(COALESCE(p_base_url, '')),
+            COALESCE(NULLIF(BTRIM(p_auth_type), ''), 'None'),
+            CASE WHEN COALESCE(p_access_key_id, 0) > 0 THEN p_access_key_id ELSE NULL END,
+            v_secret,
+            COALESCE(NULLIF(BTRIM(p_access_mode), ''), 'Read-Only GET'),
+            COALESCE(NULLIF(BTRIM(p_module_key), ''), 'tasks'),
+            COALESCE(NULLIF(BTRIM(p_allowed_agents_json), ''), '[]'),
+            GREATEST(5, LEAST(COALESCE(p_timeout_seconds, 30), 120)),
+            COALESCE(NULLIF(BTRIM(p_headers_json), ''), '{}'),
+            COALESCE(NULLIF(BTRIM(p_status), ''), 'Healthy'),
+            'Not verified',
+            COALESCE(p_description, ''),
+            v_now,
+            v_now
+        )
+        RETURNING "Id" INTO v_id;
+    ELSE
+        UPDATE public.connector_apis
+        SET
+            "Name" = BTRIM(COALESCE(p_name, '')),
+            "Protocol" = COALESCE(NULLIF(BTRIM(p_protocol), ''), 'REST JSON'),
+            "BaseUrl" = BTRIM(COALESCE(p_base_url, '')),
+            "AuthType" = COALESCE(NULLIF(BTRIM(p_auth_type), ''), 'None'),
+            "AccessKeyId" = CASE WHEN COALESCE(p_access_key_id, 0) > 0 THEN p_access_key_id ELSE NULL END,
+            "SecretCiphertext" = CASE WHEN v_secret IS NULL THEN "SecretCiphertext" ELSE v_secret END,
+            "AccessMode" = COALESCE(NULLIF(BTRIM(p_access_mode), ''), 'Read-Only GET'),
+            "ModuleKey" = COALESCE(NULLIF(BTRIM(p_module_key), ''), 'tasks'),
+            "AllowedAgentsJson" = COALESCE(NULLIF(BTRIM(p_allowed_agents_json), ''), '[]'),
+            "TimeoutSeconds" = GREATEST(5, LEAST(COALESCE(p_timeout_seconds, 30), 120)),
+            "HeadersJson" = COALESCE(NULLIF(BTRIM(p_headers_json), ''), '{}'),
+            "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+            "Description" = COALESCE(p_description, ''),
+            "UpdatedAt" = v_now
+        WHERE "Id" = p_id
+        RETURNING "Id" INTO v_id;
+    END IF;
+
+    IF v_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM public.fn_get_connector_apis() ga WHERE ga."Id" = v_id;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_update_connector_api_health(
+    p_id int,
+    p_status text,
+    p_health_status text
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE public.connector_apis
+    SET
+        "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+        "HealthStatus" = COALESCE(p_health_status, ''),
+        "UpdatedAt" = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"')
+    WHERE "Id" = p_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_api_secret(p_id int)
+RETURNS text
+LANGUAGE sql
+AS $$
+    SELECT a."SecretCiphertext"::text
+    FROM public.connector_apis a
+    WHERE a."Id" = p_id
+    LIMIT 1;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_connector_api(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.connector_apis WHERE "Id" = p_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_data_sources()
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Mode" text,
+    "ModuleKey" text,
+    "Status" text,
+    "SourceEngine" text,
+    "SourceHost" text,
+    "SourcePort" int,
+    "SourceDatabase" text,
+    "SourceUsername" text,
+    "HasSourcePassword" boolean,
+    "SslMode" text,
+    "AllowedAgentsJson" text,
+    "TargetDestination" text,
+    "TargetEngine" text,
+    "TargetHost" text,
+    "TargetPort" int,
+    "TargetDatabase" text,
+    "TargetUsername" text,
+    "HasTargetPassword" boolean,
+    "SyncMode" text,
+    "Schedule" text,
+    "LastSyncStatus" text,
+    "RowsSynced" bigint,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        d."Id"::int AS "Id",
+        d."Name"::text AS "Name",
+        d."Mode"::text AS "Mode",
+        d."ModuleKey"::text AS "ModuleKey",
+        d."Status"::text AS "Status",
+        d."SourceEngine"::text AS "SourceEngine",
+        d."SourceHost"::text AS "SourceHost",
+        d."SourcePort"::int AS "SourcePort",
+        d."SourceDatabase"::text AS "SourceDatabase",
+        d."SourceUsername"::text AS "SourceUsername",
+        (COALESCE(d."SourcePasswordCiphertext", '') <> '') AS "HasSourcePassword",
+        d."SslMode"::text AS "SslMode",
+        d."AllowedAgentsJson"::text AS "AllowedAgentsJson",
+        d."TargetDestination"::text AS "TargetDestination",
+        d."TargetEngine"::text AS "TargetEngine",
+        d."TargetHost"::text AS "TargetHost",
+        d."TargetPort"::int AS "TargetPort",
+        d."TargetDatabase"::text AS "TargetDatabase",
+        d."TargetUsername"::text AS "TargetUsername",
+        (COALESCE(d."TargetPasswordCiphertext", '') <> '') AS "HasTargetPassword",
+        d."SyncMode"::text AS "SyncMode",
+        d."Schedule"::text AS "Schedule",
+        d."LastSyncStatus"::text AS "LastSyncStatus",
+        d."RowsSynced"::bigint AS "RowsSynced",
+        d."CreatedAt"::text AS "CreatedAt",
+        d."UpdatedAt"::text AS "UpdatedAt"
+    FROM public.connector_data_sources d
+    ORDER BY d."Id" DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_connector_data_source(
+    p_id int,
+    p_name text,
+    p_mode text,
+    p_module_key text,
+    p_status text,
+    p_source_engine text,
+    p_source_host text,
+    p_source_port int,
+    p_source_database text,
+    p_source_username text,
+    p_source_password_ciphertext text,
+    p_ssl_mode text,
+    p_allowed_agents_json text,
+    p_target_destination text,
+    p_target_engine text,
+    p_target_host text,
+    p_target_port int,
+    p_target_database text,
+    p_target_username text,
+    p_target_password_ciphertext text,
+    p_sync_mode text,
+    p_schedule text
+)
+RETURNS TABLE (
+    "Id" int,
+    "Name" text,
+    "Mode" text,
+    "ModuleKey" text,
+    "Status" text,
+    "SourceEngine" text,
+    "SourceHost" text,
+    "SourcePort" int,
+    "SourceDatabase" text,
+    "SourceUsername" text,
+    "HasSourcePassword" boolean,
+    "SslMode" text,
+    "AllowedAgentsJson" text,
+    "TargetDestination" text,
+    "TargetEngine" text,
+    "TargetHost" text,
+    "TargetPort" int,
+    "TargetDatabase" text,
+    "TargetUsername" text,
+    "HasTargetPassword" boolean,
+    "SyncMode" text,
+    "Schedule" text,
+    "LastSyncStatus" text,
+    "RowsSynced" bigint,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_id int;
+    v_src_pwd text := NULLIF(BTRIM(COALESCE(p_source_password_ciphertext, '')), '');
+    v_tgt_pwd text := NULLIF(BTRIM(COALESCE(p_target_password_ciphertext, '')), '');
+BEGIN
+    IF COALESCE(p_id, 0) <= 0 THEN
+        INSERT INTO public.connector_data_sources (
+            "Name", "Mode", "ModuleKey", "Status", "SourceEngine", "SourceHost", "SourcePort",
+            "SourceDatabase", "SourceUsername", "SourcePasswordCiphertext", "SslMode",
+            "AllowedAgentsJson", "TargetDestination", "TargetEngine", "TargetHost", "TargetPort",
+            "TargetDatabase", "TargetUsername", "TargetPasswordCiphertext", "SyncMode", "Schedule",
+            "LastSyncStatus", "RowsSynced", "CreatedAt", "UpdatedAt"
+        )
+        VALUES (
+            BTRIM(COALESCE(p_name, '')),
+            COALESCE(NULLIF(BTRIM(p_mode), ''), 'DB-to-DB Sync'),
+            COALESCE(NULLIF(BTRIM(p_module_key), ''), 'finance'),
+            COALESCE(NULLIF(BTRIM(p_status), ''), 'Healthy'),
+            COALESCE(NULLIF(BTRIM(p_source_engine), ''), 'PostgreSQL'),
+            BTRIM(COALESCE(p_source_host, '')),
+            COALESCE(p_source_port, 5432),
+            BTRIM(COALESCE(p_source_database, '')),
+            BTRIM(COALESCE(p_source_username, '')),
+            v_src_pwd,
+            COALESCE(NULLIF(BTRIM(p_ssl_mode), ''), 'Require'),
+            COALESCE(NULLIF(BTRIM(p_allowed_agents_json), ''), '[]'),
+            COALESCE(NULLIF(BTRIM(p_target_destination), ''), 'AFISOL Hive DB'),
+            COALESCE(NULLIF(BTRIM(p_target_engine), ''), 'PostgreSQL'),
+            BTRIM(COALESCE(p_target_host, '')),
+            COALESCE(p_target_port, 1433),
+            BTRIM(COALESCE(p_target_database, '')),
+            BTRIM(COALESCE(p_target_username, '')),
+            v_tgt_pwd,
+            COALESCE(NULLIF(BTRIM(p_sync_mode), ''), 'Incremental Watermark'),
+            COALESCE(NULLIF(BTRIM(p_schedule), ''), 'Manual'),
+            'Never synced',
+            0,
+            v_now,
+            v_now
+        )
+        RETURNING "Id" INTO v_id;
+    ELSE
+        UPDATE public.connector_data_sources
+        SET
+            "Name" = BTRIM(COALESCE(p_name, '')),
+            "Mode" = COALESCE(NULLIF(BTRIM(p_mode), ''), 'DB-to-DB Sync'),
+            "ModuleKey" = COALESCE(NULLIF(BTRIM(p_module_key), ''), 'finance'),
+            "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+            "SourceEngine" = COALESCE(NULLIF(BTRIM(p_source_engine), ''), 'PostgreSQL'),
+            "SourceHost" = BTRIM(COALESCE(p_source_host, '')),
+            "SourcePort" = COALESCE(p_source_port, 5432),
+            "SourceDatabase" = BTRIM(COALESCE(p_source_database, '')),
+            "SourceUsername" = BTRIM(COALESCE(p_source_username, '')),
+            "SourcePasswordCiphertext" = CASE WHEN v_src_pwd IS NULL THEN "SourcePasswordCiphertext" ELSE v_src_pwd END,
+            "SslMode" = COALESCE(NULLIF(BTRIM(p_ssl_mode), ''), 'Require'),
+            "AllowedAgentsJson" = COALESCE(NULLIF(BTRIM(p_allowed_agents_json), ''), '[]'),
+            "TargetDestination" = COALESCE(NULLIF(BTRIM(p_target_destination), ''), 'AFISOL Hive DB'),
+            "TargetEngine" = COALESCE(NULLIF(BTRIM(p_target_engine), ''), 'PostgreSQL'),
+            "TargetHost" = BTRIM(COALESCE(p_target_host, '')),
+            "TargetPort" = COALESCE(p_target_port, 1433),
+            "TargetDatabase" = BTRIM(COALESCE(p_target_database, '')),
+            "TargetUsername" = BTRIM(COALESCE(p_target_username, '')),
+            "TargetPasswordCiphertext" = CASE WHEN v_tgt_pwd IS NULL THEN "TargetPasswordCiphertext" ELSE v_tgt_pwd END,
+            "SyncMode" = COALESCE(NULLIF(BTRIM(p_sync_mode), ''), 'Incremental Watermark'),
+            "Schedule" = COALESCE(NULLIF(BTRIM(p_schedule), ''), 'Manual'),
+            "UpdatedAt" = v_now
+        WHERE "Id" = p_id
+        RETURNING "Id" INTO v_id;
+    END IF;
+
+    IF v_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM public.fn_get_connector_data_sources() gd WHERE gd."Id" = v_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_table_mappings(p_data_source_id int)
+RETURNS TABLE (
+    "Id" int,
+    "DataSourceId" int,
+    "SourceTable" text,
+    "WatermarkColumn" text,
+    "TargetTable" text,
+    "Enabled" boolean
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        m."Id"::int AS "Id",
+        m."DataSourceId"::int AS "DataSourceId",
+        m."SourceTable"::text AS "SourceTable",
+        m."WatermarkColumn"::text AS "WatermarkColumn",
+        m."TargetTable"::text AS "TargetTable",
+        m."Enabled"::boolean AS "Enabled"
+    FROM public.connector_table_mappings m
+    WHERE m."DataSourceId" = p_data_source_id
+    ORDER BY m."Id";
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_set_connector_table_mappings(
+    p_data_source_id int,
+    p_mappings_json text
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.connector_table_mappings WHERE "DataSourceId" = p_data_source_id;
+
+    INSERT INTO public.connector_table_mappings ("DataSourceId", "SourceTable", "WatermarkColumn", "TargetTable", "Enabled")
+    SELECT
+        p_data_source_id,
+        BTRIM(COALESCE(x."SourceTable", '')),
+        COALESCE(NULLIF(BTRIM(COALESCE(x."WatermarkColumn", '')), ''), 'id'),
+        BTRIM(COALESCE(x."TargetTable", '')),
+        COALESCE(x."Enabled", true)
+    FROM jsonb_to_recordset(COALESCE(NULLIF(BTRIM(p_mappings_json), ''), '[]')::jsonb)
+        AS x("SourceTable" text, "WatermarkColumn" text, "TargetTable" text, "Enabled" boolean)
+    WHERE BTRIM(COALESCE(x."SourceTable", '')) <> ''
+      AND BTRIM(COALESCE(x."TargetTable", '')) <> '';
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_update_connector_ds_sync_status(
+    p_id int,
+    p_status text,
+    p_last_sync_status text,
+    p_rows_synced bigint,
+    p_started_at text,
+    p_completed_at text,
+    p_log_status text,
+    p_log_message text
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE public.connector_data_sources
+    SET
+        "Status" = COALESCE(NULLIF(BTRIM(p_status), ''), "Status"),
+        "LastSyncStatus" = COALESCE(p_last_sync_status, ''),
+        "RowsSynced" = "RowsSynced" + GREATEST(0, COALESCE(p_rows_synced, 0)),
+        "UpdatedAt" = COALESCE(NULLIF(BTRIM(p_completed_at), ''), to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"'))
+    WHERE "Id" = p_id;
+
+    INSERT INTO public.connector_sync_logs ("DataSourceId", "StartedAt", "CompletedAt", "RowsSynced", "Status", "Message")
+    VALUES (p_id, COALESCE(p_started_at, ''), COALESCE(p_completed_at, ''), GREATEST(0, COALESCE(p_rows_synced, 0)), COALESCE(p_log_status, 'Success'), COALESCE(p_log_message, ''));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_sync_logs(p_data_source_id int)
+RETURNS TABLE (
+    "Id" int,
+    "DataSourceId" int,
+    "StartedAt" text,
+    "CompletedAt" text,
+    "RowsSynced" bigint,
+    "Status" text,
+    "Message" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        l."Id"::int AS "Id",
+        l."DataSourceId"::int AS "DataSourceId",
+        l."StartedAt"::text AS "StartedAt",
+        l."CompletedAt"::text AS "CompletedAt",
+        l."RowsSynced"::bigint AS "RowsSynced",
+        l."Status"::text AS "Status",
+        l."Message"::text AS "Message"
+    FROM public.connector_sync_logs l
+    WHERE l."DataSourceId" = p_data_source_id
+    ORDER BY l."Id" DESC
+    LIMIT 20;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_connector_ds_secrets(p_id int)
+RETURNS TABLE (
+    "SourcePasswordCiphertext" text,
+    "TargetPasswordCiphertext" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        d."SourcePasswordCiphertext"::text,
+        d."TargetPasswordCiphertext"::text
+    FROM public.connector_data_sources d
+    WHERE d."Id" = p_id
+    LIMIT 1;
+$$;
+
+CREATE OR REPLACE PROCEDURE public.sp_delete_connector_data_source(p_id int)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM public.connector_table_mappings WHERE "DataSourceId" = p_id;
+    DELETE FROM public.connector_sync_logs WHERE "DataSourceId" = p_id;
+    DELETE FROM public.connector_data_sources WHERE "Id" = p_id;
+END;
+$$;
+
+-- 3.14 MCP Runtime Secret Lookup & Tool Sync Functions
+CREATE OR REPLACE FUNCTION public.fn_get_access_key_secret(p_id int)
+RETURNS TABLE (
+    "Id" int,
+    "AgentId" int,
+    "SecretKey" text,
+    "ExpiresAt" text,
+    "Status" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        k."Id"::int AS "Id",
+        k."AgentId"::int AS "AgentId",
+        k."SecretKey"::text AS "SecretKey",
+        k."ExpiresAt"::text AS "ExpiresAt",
+        k."Status"::text AS "Status"
+    FROM public.agent_access_keys k
+    WHERE k."Id" = p_id
+    LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_get_active_access_key_secrets()
+RETURNS TABLE (
+    "Id" int,
+    "AgentId" int,
+    "AgentName" text,
+    "SecretKey" text,
+    "ExpiresAt" text,
+    "Status" text
+)
+LANGUAGE sql
+AS $$
+    SELECT
+        k."Id"::int AS "Id",
+        k."AgentId"::int AS "AgentId",
+        k."AgentName"::text AS "AgentName",
+        k."SecretKey"::text AS "SecretKey",
+        k."ExpiresAt"::text AS "ExpiresAt",
+        k."Status"::text AS "Status"
+    FROM public.agent_access_keys k
+    WHERE k."Status" = 'Active'
+      AND NULLIF(BTRIM(COALESCE(k."SecretKey", '')), '') IS NOT NULL
+    ORDER BY k."Id" DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_upsert_mcp_tool_from_sync(
+    p_server_id int,
+    p_source_name text,
+    p_tool_name text,
+    p_description text,
+    p_input_schema_json text,
+    p_default_module text,
+    p_allowed_agents_csv text
+)
+RETURNS TABLE (
+    "Id" int,
+    "ServerId" int,
+    "ToolName" text,
+    "SourceType" text,
+    "SourceName" text,
+    "ModuleKey" text,
+    "RequiredCapability" text,
+    "ApprovalPolicy" text,
+    "InputSchemaJson" text,
+    "Description" text,
+    "IsSystemTool" boolean,
+    "Enabled" boolean,
+    "AssignedAgents" text,
+    "CreatedAt" text,
+    "UpdatedAt" text
+)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_now text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS "UTC"');
+    v_id int;
+    v_tool_name text := BTRIM(COALESCE(p_tool_name, ''));
+    v_server_name text;
+    v_source_name text;
+    v_schema text := COALESCE(NULLIF(BTRIM(COALESCE(p_input_schema_json, '')), ''), '{}');
+    v_module text := COALESCE(NULLIF(BTRIM(COALESCE(p_default_module, '')), ''), 'tasks');
+BEGIN
+    IF COALESCE(p_server_id, 0) <= 0 OR v_tool_name = '' THEN
+        RETURN;
+    END IF;
+
+    SELECT s."Name" INTO v_server_name FROM public.mcp_servers s WHERE s."Id" = p_server_id LIMIT 1;
+    v_source_name := COALESCE(NULLIF(BTRIM(v_server_name), ''), NULLIF(BTRIM(COALESCE(p_source_name, '')), ''), 'MCP Server');
+
+    SELECT t."Id" INTO v_id
+    FROM public.mcp_tools t
+    WHERE t."ServerId" = p_server_id
+      AND LOWER(t."ToolName") = LOWER(v_tool_name)
+    LIMIT 1;
+
+    IF v_id IS NOT NULL THEN
+        UPDATE public.mcp_tools
+        SET
+            "Description" = COALESCE(p_description, ''),
+            "InputSchemaJson" = v_schema,
+            "SourceName" = v_source_name,
+            "UpdatedAt" = v_now
+        WHERE "Id" = v_id;
+    ELSE
+        INSERT INTO public.mcp_tools (
+            "ServerId",
+            "ToolName",
+            "SourceType",
+            "SourceName",
+            "ModuleKey",
+            "RequiredCapability",
+            "ApprovalPolicy",
+            "InputSchemaJson",
+            "Description",
+            "IsSystemTool",
+            "Enabled",
+            "CreatedAt",
+            "UpdatedAt"
+        )
+        VALUES (
+            p_server_id,
+            v_tool_name,
+            'MCP Server',
+            v_source_name,
+            v_module,
+            'executeTools',
+            'Require User Confirmation in Chat',
+            v_schema,
+            COALESCE(p_description, ''),
+            false,
+            true,
+            v_now,
+            v_now
+        )
+        RETURNING "Id" INTO v_id;
+
+        IF v_id IS NOT NULL AND NULLIF(BTRIM(COALESCE(p_allowed_agents_csv, '')), '') IS NOT NULL THEN
+            INSERT INTO public.agent_tool_bindings ("AgentId", "ToolId")
+            SELECT DISTINCT a."Id", v_id
+            FROM unnest(string_to_array(p_allowed_agents_csv, ',')) AS tok(val)
+            INNER JOIN public.agents a
+                ON LOWER(BTRIM(a."Name")) = LOWER(BTRIM(tok.val))
+            WHERE BTRIM(tok.val) <> ''
+            ON CONFLICT ("AgentId", "ToolId") DO NOTHING;
+        END IF;
+    END IF;
+
+    IF v_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM public.fn_get_mcp_tools() gt WHERE gt."Id" = v_id;
+END;
+$$;

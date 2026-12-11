@@ -171,3 +171,123 @@ public sealed class ScopeAuditLog
     public string Reason { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class McpServerDefinition
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Transport { get; set; } = "Streamable HTTP";
+    public string EndpointOrCommand { get; set; } = string.Empty;
+    public int? AccessKeyId { get; set; }
+    public string AccessKeyName { get; set; } = "None";
+    public string DefaultModule { get; set; } = "tasks";
+    public int TimeoutSeconds { get; set; } = 30;
+    public string Status { get; set; } = "Disconnected";
+    public string HealthStatus { get; set; } = "Not verified";
+    public string LastSyncedAt { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string AllowedAgentsCsv { get; set; } = string.Empty;
+    public int ToolCount { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+public sealed class McpToolDefinition
+{
+    public int Id { get; set; }
+    public int? ServerId { get; set; }
+    public string ToolName { get; set; } = string.Empty;
+    public string SourceType { get; set; } = "Custom Webhook Tool";
+    public string SourceName { get; set; } = "Custom Webhook Tool";
+    public string ModuleKey { get; set; } = "tasks";
+    public string RequiredCapability { get; set; } = "executeTools";
+    public string ApprovalPolicy { get; set; } = "Require User Confirmation in Chat";
+    public string InputSchemaJson { get; set; } = "{}";
+    public string Description { get; set; } = string.Empty;
+    public bool IsSystemTool { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string AssignedAgentsCsv { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+public sealed class ConnectorApiDefinition
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Protocol { get; set; } = "REST JSON";
+    public string BaseUrl { get; set; } = string.Empty;
+    public string AuthType { get; set; } = "None";
+    public int? AccessKeyId { get; set; }
+    public string AccessKeyName { get; set; } = "None";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SecretCiphertext { get; set; }
+    public bool HasSecret { get; set; }
+    public string AccessMode { get; set; } = "Read-Only GET";
+    public string ModuleKey { get; set; } = "tasks";
+    public string AllowedAgentsJson { get; set; } = "[]";
+    public int TimeoutSeconds { get; set; } = 30;
+    public string HeadersJson { get; set; } = "{}";
+    public string Status { get; set; } = "Healthy";
+    public string HealthStatus { get; set; } = "Not verified";
+    public string Description { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+public sealed class ConnectorDataSourceDefinition
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Mode { get; set; } = "DB-to-DB Sync";
+    public string ModuleKey { get; set; } = "finance";
+    public string Status { get; set; } = "Healthy";
+    public string SourceEngine { get; set; } = "PostgreSQL";
+    public string SourceHost { get; set; } = string.Empty;
+    public int SourcePort { get; set; } = 5432;
+    public string SourceDatabase { get; set; } = string.Empty;
+    public string SourceUsername { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SourcePasswordCiphertext { get; set; }
+    public bool HasSourcePassword { get; set; }
+    public string SslMode { get; set; } = "Require";
+    public string AllowedAgentsJson { get; set; } = "[]";
+    public string TargetDestination { get; set; } = "AFISOL Hive DB";
+    public string TargetEngine { get; set; } = "PostgreSQL";
+    public string TargetHost { get; set; } = string.Empty;
+    public int TargetPort { get; set; } = 1433;
+    public string TargetDatabase { get; set; } = string.Empty;
+    public string TargetUsername { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TargetPasswordCiphertext { get; set; }
+    public bool HasTargetPassword { get; set; }
+    public string SyncMode { get; set; } = "Incremental Watermark";
+    public string Schedule { get; set; } = "Manual";
+    public string LastSyncStatus { get; set; } = "Never synced";
+    public long RowsSynced { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+    public List<ConnectorTableMapping> Mappings { get; set; } = new();
+    public List<ConnectorSyncLog> RecentLogs { get; set; } = new();
+}
+
+public sealed class ConnectorTableMapping
+{
+    public int Id { get; set; }
+    public int DataSourceId { get; set; }
+    public string SourceTable { get; set; } = string.Empty;
+    public string WatermarkColumn { get; set; } = "id";
+    public string TargetTable { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed class ConnectorSyncLog
+{
+    public int Id { get; set; }
+    public int DataSourceId { get; set; }
+    public string StartedAt { get; set; } = string.Empty;
+    public string CompletedAt { get; set; } = string.Empty;
+    public long RowsSynced { get; set; }
+    public string Status { get; set; } = "Success";
+    public string Message { get; set; } = string.Empty;
+}

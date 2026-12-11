@@ -42,11 +42,22 @@ builder.Services.AddRateLimiter(opt =>
             QueueLimit = 0
         });
     });
+    opt.AddPolicy("McpLimiter", httpContext =>
+    {
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(ip, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        });
+    });
 });
 builder.Services.AddSignalR();
 
+var useSqlServer = builder.Configuration.GetValue<bool>("UseSqlServer");
 var usePostgres = builder.Configuration.GetValue<bool>("UsePostgres");
-if (usePostgres)
+if (useSqlServer || usePostgres)
 {
     var conn = builder.Configuration.GetConnectionString("DefaultConnection");
     if (string.IsNullOrWhiteSpace(conn))
@@ -54,9 +65,13 @@ if (usePostgres)
     if (string.IsNullOrWhiteSpace(conn))
         throw new InvalidOperationException("Database connection string must be configured via ConnectionStrings:DefaultConnection or HIVEP_DB_CONNECTION.");
 
-    builder.Services.AddDbContext<HivePDbContext>(opt => opt.UseNpgsql(conn));
-    builder.Services.AddSingleton(_ => new StoredProcRepository(conn));
-    builder.Services.AddSingleton(_ => new PermissionDalRepository(conn));
+    builder.Services.AddDbContext<HivePDbContext>(opt =>
+    {
+        if (useSqlServer) opt.UseSqlServer(conn);
+        else opt.UseNpgsql(conn);
+    });
+    builder.Services.AddSingleton(_ => new StoredProcRepository(conn, useSqlServer));
+    builder.Services.AddSingleton(_ => new PermissionDalRepository(conn, useSqlServer));
     builder.Services.AddScoped<PostgresChatStore>();
     builder.Services.AddScoped<IChatStore>(sp => sp.GetRequiredService<PostgresChatStore>());
     builder.Services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<PostgresChatStore>());
@@ -70,6 +85,8 @@ else
     builder.Services.AddSingleton<ITaskStore>(sp => sp.GetRequiredService<InMemoryChatStore>());
     builder.Services.AddSingleton<IAgentStore>(sp => sp.GetRequiredService<InMemoryChatStore>());
     builder.Services.AddSingleton<IAccessKeyStore>(sp => sp.GetRequiredService<InMemoryChatStore>());
+    builder.Services.AddSingleton<IMcpToolStore>(sp => sp.GetRequiredService<InMemoryChatStore>());
+    builder.Services.AddSingleton<IConnectorStore>(sp => sp.GetRequiredService<InMemoryChatStore>());
 }
 
 var jwtSecret = builder.Configuration["Jwt:Secret"] ?? Environment.GetEnvironmentVariable("HIVEP_JWT_SECRET");
@@ -91,6 +108,14 @@ builder.Services.AddScoped<ChatBllService>();
 builder.Services.AddScoped<TaskBllService>();
 builder.Services.AddScoped<AgentBllService>();
 builder.Services.AddScoped<AccessKeyBllService>();
+builder.Services.AddSingleton(new ToolsMcpSettings(builder.Configuration.GetValue<bool>("ToolsMcp:AllowPrivateEndpoints")));
+builder.Services.AddScoped<McpToolBllService>();
+builder.Services.AddScoped<McpRuntimeService>();
+builder.Services.AddScoped<IMcpRuntimeService>(sp => sp.GetRequiredService<McpRuntimeService>());
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<IConnectorSecretProtector, DataProtectionConnectorSecretProtector>();
+builder.Services.AddSingleton(new ConnectorSettings(builder.Configuration.GetValue<bool>("Connectors:AllowPrivateEndpoints")));
+builder.Services.AddScoped<ConnectorBllService>();
 
 var app = builder.Build();
 app.UseCors();
@@ -111,13 +136,26 @@ static int? ResolveUserId(HttpContext ctx, IJwtTokenService jwt)
     var auth = ctx.Request.Headers.Authorization.ToString();
     var token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
         ? auth["Bearer ".Length..].Trim()
-        : (ctx.Request.Path.StartsWithSegments("/hubs/chat") ? ctx.Request.Query["access_token"].ToString() : "");
+        : (ctx.Request.Path.StartsWithSegments("/hubs") ? (ctx.Request.Cookies["hivep_hub_token"] ?? "") : "");
     return string.IsNullOrWhiteSpace(token) ? null : jwt.ValidateToken(token);
 }
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "AFISOL.HiveP.Api", storage = usePostgres ? "PostgreSQL" : "InMemory" }));
+static void AppendHubAuthCookie(HttpContext ctx, string token)
+{
+    ctx.Response.Cookies.Append("hivep_hub_token", token, new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = ctx.Request.IsHttps,
+        Path = "/",
+        IsEssential = true,
+        MaxAge = TimeSpan.FromHours(12)
+    });
+}
 
-if (usePostgres)
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "AFISOL.HiveP.Api", storage = useSqlServer ? "SQLServer" : usePostgres ? "PostgreSQL" : "InMemory" }));
+
+if (useSqlServer || usePostgres)
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<HivePDbContext>();
@@ -133,14 +171,16 @@ if (usePostgres)
 }
 
 // Auth (E1, E2: password-verified login & forced Developer role on registration)
-app.MapPost("/api/auth/register", async (RegisterRequest req, PermissionBllService permBll, IJwtTokenService jwt) =>
+app.MapPost("/api/auth/register", async (RegisterRequest req, HttpContext ctx, PermissionBllService permBll, IJwtTokenService jwt) =>
 {
-    if (!usePostgres) return Results.BadRequest(new { error = "Registration requires PostgreSQL mode." });
+    if (!usePostgres && !useSqlServer) return Results.BadRequest(new { error = "Registration requires SQL Server or PostgreSQL mode." });
     try
     {
         var user = await permBll.RegisterDeveloperAsync(req.Username, req.DisplayName, req.Email, req.Password ?? string.Empty);
         if (user is null) return Results.Conflict(new { error = "Email already exists." });
-        return Results.Created($"/api/users/{user.Id}", new { token = jwt.IssueToken(user), user });
+        var token = jwt.IssueToken(user);
+        AppendHubAuthCookie(ctx, token);
+        return Results.Created($"/api/users/{user.Id}", new { token, user });
     }
     catch (ArgumentException ex)
     {
@@ -148,13 +188,31 @@ app.MapPost("/api/auth/register", async (RegisterRequest req, PermissionBllServi
     }
 });
 
-app.MapPost("/api/auth/login", async (LoginRequest req, PermissionBllService permBll, IJwtTokenService jwt) =>
+app.MapPost("/api/auth/login", async (LoginRequest req, HttpContext ctx, PermissionBllService permBll, IJwtTokenService jwt) =>
 {
     var user = await permBll.AuthenticateUserAsync(req.Email, req.Password ?? string.Empty);
     if (user is null) return Results.Unauthorized();
     var token = jwt.IssueToken(user);
+    AppendHubAuthCookie(ctx, token);
     return Results.Ok(new { token, user });
 }).RequireRateLimiting("SensitiveLimiter");
+
+app.MapPost("/api/auth/hub-cookie", (HttpContext ctx, IJwtTokenService jwt) =>
+{
+    var uid = ResolveUserId(ctx, jwt);
+    if (uid is null) return Results.Unauthorized();
+    var raw = ctx.Request.Headers.Authorization.ToString();
+    var token = raw.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? raw["Bearer ".Length..].Trim() : "";
+    if (string.IsNullOrWhiteSpace(token)) return Results.Unauthorized();
+    AppendHubAuthCookie(ctx, token);
+    return Results.Ok(new { ok = true });
+});
+
+app.MapPost("/api/auth/logout", (HttpContext ctx) =>
+{
+    ctx.Response.Cookies.Delete("hivep_hub_token", new CookieOptions { Path = "/" });
+    return Results.Ok(new { ok = true });
+});
 
 // Users search (E13: minimal directory; hide emails from non-admins except self)
 app.MapGet("/api/users/search", async (string? q, HttpContext ctx, IChatStore store, IScopeEnforcer enforcer, IJwtTokenService jwt) =>
@@ -212,11 +270,13 @@ app.MapPost("/api/chats/{id:int}/members", async (int id, AddMemberRequest req, 
     return Results.Ok(new { ok = true });
 });
 
-app.MapGet("/api/chats/{id:int}/messages", async (int id, long? before, int? limit, HttpContext ctx, IChatStore store, IJwtTokenService jwt) =>
+app.MapGet("/api/chats/{id:int}/messages", async (int id, long? before, long? after, int? limit, HttpContext ctx, IChatStore store, IJwtTokenService jwt) =>
 {
     var uid = ResolveUserId(ctx, jwt);
     if (uid is null) return Results.Unauthorized();
     if (!await store.IsMemberAsync(id, uid.Value)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    // ?after=<sequence> returns only newer messages (used by the HiveP CLI to stay in sync with the web chat)
+    if (after.HasValue) return Results.Ok(await store.GetMessagesAfterSequenceAsync(id, after.Value));
     return Results.Ok(await store.GetMessagesAsync(id, before, limit ?? 50));
 });
 

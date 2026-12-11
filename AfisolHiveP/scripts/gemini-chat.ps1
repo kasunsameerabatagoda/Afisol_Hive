@@ -47,6 +47,18 @@ if ([string]::IsNullOrWhiteSpace($ChatId)) {
 Write-Host "Connected to Chat ID: $ChatId" -ForegroundColor DarkGray
 Write-Host ""
 
+$hivepExe = @(
+    (Join-Path $PSScriptRoot "..\src\HiveP.Cli\bin\Debug\net10.0\hivep.exe"),
+    (Join-Path $PSScriptRoot "..\src\HiveP.Cli\bin\Release\net10.0\hivep.exe")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if ($hivepExe -and -not [string]::IsNullOrWhiteSpace($ChatId)) {
+    $env:HIVEP_SERVER = $ApiBase
+    $env:HIVEP_AUTH_TOKEN = $Token
+    & $hivepExe chat $ChatId
+    exit $LASTEXITCODE
+}
+
 try {
     $history = Invoke-RestMethod -Uri "$ApiBase/api/chats/$ChatId/messages" -Headers $headers
     foreach ($m in $history) {
@@ -69,9 +81,15 @@ while ($true) {
     try {
         $body = @{ content = $inputMsg } | ConvertTo-Json -Compress
         $resp = Invoke-RestMethod -Uri "$ApiBase/api/v2/chats/$ChatId/messages" -Method POST -Headers $headers -ContentType "application/json; charset=utf-8" -Body $body
-        if ($resp.bobReply) {
-            Write-Host "$($resp.bobReply.senderName): $($resp.bobReply.content)" -ForegroundColor Cyan
-            Write-Host ""
+        $replies = @()
+        if ($resp.agentReplies) { $replies = @($resp.agentReplies) }
+        elseif ($resp.agentReply) { $replies = @($resp.agentReply) }
+        elseif ($resp.bobReply) { $replies = @($resp.bobReply) }
+        foreach ($r in $replies) {
+            if ($r -and $r.content) {
+                Write-Host "$($r.senderName): $($r.content)" -ForegroundColor Cyan
+                Write-Host ""
+            }
         }
     } catch {
         Write-Host "Error sending message: $($_.Exception.Message)" -ForegroundColor Red

@@ -27,7 +27,7 @@ public sealed class HiveJwtAuthHandler : AuthenticationHandler<AuthenticationSch
         var auth = Request.Headers.Authorization.ToString();
         var token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
             ? auth["Bearer ".Length..].Trim()
-            : (Request.Path.StartsWithSegments("/hubs/chat") ? Request.Query["access_token"].ToString() : "");
+            : (Request.Path.StartsWithSegments("/hubs") ? (Request.Cookies["hivep_hub_token"] ?? "") : "");
 
         if (string.IsNullOrWhiteSpace(token))
             return Task.FromResult(AuthenticateResult.NoResult());

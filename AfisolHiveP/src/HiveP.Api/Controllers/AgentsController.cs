@@ -51,7 +51,15 @@ public sealed class AgentsController : ControllerBase
             EndpointUrl = req.EndpointUrl,
             IsEnabled = req.IsEnabled
         };
-        return Created($"/api/v2/agents/{agent.Id}", await _agentBll.SaveAsync(agent, ct));
+        try
+        {
+            var saved = await _agentBll.SaveAsync(agent, ct);
+            return Created($"/api/v2/agents/{saved.Id}", saved);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpPatch("{id:int}")]
@@ -61,6 +69,8 @@ public sealed class AgentsController : ControllerBase
         if (uid is null) return Unauthorized();
         if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to update agents." });
+        if (id <= 0)
+            return BadRequest(new { error = "Agent ID must be greater than zero." });
         var agent = new AgentDefinition
         {
             Id = id,
@@ -72,7 +82,17 @@ public sealed class AgentsController : ControllerBase
             EndpointUrl = req.EndpointUrl,
             IsEnabled = req.IsEnabled
         };
-        return Ok(await _agentBll.SaveAsync(agent, ct));
+        try
+        {
+            var saved = await _agentBll.SaveAsync(agent, ct);
+            if (saved.Id <= 0)
+                return NotFound(new { error = "Agent not found." });
+            return Ok(saved);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpDelete("{id:int}")]

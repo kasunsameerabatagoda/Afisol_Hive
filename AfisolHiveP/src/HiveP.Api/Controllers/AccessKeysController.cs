@@ -43,8 +43,37 @@ public sealed class AccessKeysController : ControllerBase
         if (uid is null) return Unauthorized();
         if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to create access keys." });
-        var key = await _keyBll.CreateAsync(req.AgentId, req.KeyName, req.ExpiresAt, req.SecretKey, ct);
-        return Created($"/api/v2/access-keys/{key.Id}", key);
+        try
+        {
+            var key = await _keyBll.CreateAsync(req.AgentId, req.KeyName, req.ExpiresAt, req.SecretKey, ct);
+            return Created($"/api/v2/access-keys/{key.Id}", key);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpPatch("{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] UpdateKeyDto req, CancellationToken ct)
+    {
+        var uid = CurrentUserId();
+        if (uid is null) return Unauthorized();
+        if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to update access keys." });
+        if (id <= 0)
+            return BadRequest(new { error = "Access Key ID must be greater than zero." });
+        try
+        {
+            var updated = await _keyBll.UpdateAsync(id, req.AgentId, req.KeyName, req.ExpiresAt, req.Status, req.SecretKey, ct);
+            return updated is null
+                ? NotFound(new { error = "Access key not found." })
+                : Ok(updated);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpPost("{id:int}/revoke")]
@@ -54,8 +83,10 @@ public sealed class AccessKeysController : ControllerBase
         if (uid is null) return Unauthorized();
         if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to revoke access keys." });
-        await _keyBll.RevokeAsync(id, ct);
-        return Ok(new { ok = true });
+        if (id <= 0)
+            return BadRequest(new { error = "Access Key ID must be greater than zero." });
+        var revoked = await _keyBll.RevokeAsync(id, ct);
+        return revoked ? Ok(new { ok = true }) : NotFound(new { error = "Access key not found." });
     }
 
     [HttpDelete("{id:int}")]
@@ -65,9 +96,12 @@ public sealed class AccessKeysController : ControllerBase
         if (uid is null) return Unauthorized();
         if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required to delete access keys." });
-        await _keyBll.DeleteAsync(id, ct);
-        return Ok(new { ok = true });
+        if (id <= 0)
+            return BadRequest(new { error = "Access Key ID must be greater than zero." });
+        var deleted = await _keyBll.DeleteAsync(id, ct);
+        return deleted ? Ok(new { ok = true }) : NotFound(new { error = "Access key not found." });
     }
 
     public sealed record CreateKeyDto(int AgentId, string KeyName, string ExpiresAt, string? SecretKey = null);
+    public sealed record UpdateKeyDto(int AgentId, string KeyName, string ExpiresAt, string Status = "Active", string? SecretKey = null);
 }

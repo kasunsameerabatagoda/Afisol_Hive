@@ -39,6 +39,10 @@ Debug.Assert(listReply.Content.Contains("Fix OAuth redirect"), $"Expected create
 var updateReply = await bob.ReplyAsync(new AgentContext(chat.Id, m2.Id, "BOB mark Fix OAuth redirect as done", recent));
 Debug.Assert(updateReply.Content.Contains("Done"), $"Expected Done status: {updateReply.Content}");
 
+// 3b. "open" alone must not trigger task listing
+var cliReply = await bob.ReplyAsync(new AgentContext(chat.Id, m2.Id, "can you open cli chat", recent));
+Debug.Assert(!cliReply.Content.Contains("Found") && cliReply.Content.Contains($"hivep chat {chat.Id}"), $"'open cli chat' must return the CLI command: {cliReply.Content}");
+
 // 4. BOB Document & Image Analysis
 var docBytes = Encoding.UTF8.GetBytes("Requirement 1: Add SSO login\nRequirement 2: Export PDF report");
 using var docStream = new MemoryStream(docBytes);

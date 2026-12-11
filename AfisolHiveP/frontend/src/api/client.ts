@@ -8,7 +8,7 @@ export async function apiFetch<T>(path: string, token: string, opts: RequestInit
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...((opts.headers as Record<string, string>) || {})
   };
-  const res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+  const res = await fetch(`${API_BASE}${path}`, { credentials: 'same-origin', ...opts, headers });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || `HTTP ${res.status}`);
@@ -16,9 +16,10 @@ export async function apiFetch<T>(path: string, token: string, opts: RequestInit
   return res.json();
 }
 
-export function createChatHubConnection(token: string) {
+export function createChatHubConnection(_token?: string) {
   return new signalR.HubConnectionBuilder()
-    .withUrl(`${API_BASE}/hubs/chat`, { accessTokenFactory: () => token })
+    .withUrl(`${API_BASE}/hubs/chat`, { withCredentials: true })
+    .configureLogging(signalR.LogLevel.Error)
     .withAutomaticReconnect()
     .build();
 }

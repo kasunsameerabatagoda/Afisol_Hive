@@ -1,8 +1,15 @@
+using System.Collections;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
 using HiveP.Api.Hubs;
 using HiveP.Application.Interfaces;
 using HiveP.BLL.Services;
 using HiveP.Domain.Enums;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 
@@ -118,34 +125,176 @@ public sealed class ChatsController : ControllerBase
     {
         var uid = CurrentUserId();
         if (uid is null) return Unauthorized();
-        if (!_env.IsDevelopment())
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "OpenPowerShell is disabled outside Development." });
-        if (!await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required." });
+        var remoteIp = HttpContext.Connection.RemoteIpAddress;
+        var localIp = HttpContext.Connection.LocalIpAddress;
+        var isProxied = Request.Headers.ContainsKey("X-Forwarded-For") || Request.Headers.ContainsKey("X-Original-URL");
+        var isLocalRequest = !isProxied && (remoteIp is null
+            || IPAddress.IsLoopback(remoteIp)
+            || (localIp is not null && remoteIp.Equals(localIp)));
+        if (!_env.IsDevelopment() && !isLocalRequest)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Opening a local CLI window is only supported on the host machine." });
+        if (!_env.IsDevelopment() && !await _scopeEnforcer.IsAdminAsync(uid.Value, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Admin role required outside Development." });
         if (!await _store.IsMemberAsync(chatId, uid.Value, ct)) return Forbid();
 
         var auth = Request.Headers.Authorization.ToString();
         var token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth["Bearer ".Length..].Trim() : "";
+        var apiBase = ResolveApiBase();
 
-        var scriptPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts", "gemini-chat.ps1"));
-        if (!System.IO.File.Exists(scriptPath))
-            scriptPath = @"d:\AFISOL_HIVEP\AfisolHiveP\scripts\gemini-chat.ps1";
-        if (!System.IO.File.Exists(scriptPath))
-            return NotFound(new { error = "gemini-chat.ps1 script not found." });
-
-        var psi = new ProcessStartInfo
+        var hivepCandidates = new[]
         {
-            FileName = "powershell.exe",
-            Arguments = $"-NoExit -ExecutionPolicy Bypass -File \"{scriptPath}\" -ApiBase \"http://localhost:5150\" -ChatId \"{chatId}\"",
-            UseShellExecute = false,
-            CreateNoWindow = false
+            Path.Combine(AppContext.BaseDirectory, "hivep.exe"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "HiveP.Cli", "bin", "Debug", "net10.0", "hivep.exe")),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "HiveP.Cli", "bin", "Release", "net10.0", "hivep.exe")),
+            @"d:\AFISOL_HIVEP\AfisolHiveP\src\HiveP.Cli\bin\Debug\net10.0\hivep.exe"
         };
-        psi.Environment["HIVEP_AUTH_TOKEN"] = token;
-        Process.Start(psi);
-        return Ok(new { ok = true, scriptPath });
+        var hivepExe = hivepCandidates.FirstOrDefault(System.IO.File.Exists);
+
+        string? scriptPath = null;
+        if (hivepExe is null)
+        {
+            scriptPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts", "gemini-chat.ps1"));
+            if (!System.IO.File.Exists(scriptPath))
+                scriptPath = @"d:\AFISOL_HIVEP\AfisolHiveP\scripts\gemini-chat.ps1";
+            if (!System.IO.File.Exists(scriptPath))
+                return NotFound(new { error = "Neither hivep.exe nor gemini-chat.ps1 was found." });
+        }
+
+        if (!OperatingSystem.IsWindows())
+            return StatusCode(StatusCodes.Status501NotImplemented, new { error = "Opening a local CLI window is only supported on Windows." });
+
+        var conhostArgs = hivepExe is not null
+            ? $"\"{hivepExe}\" chat {chatId}"
+            : $"powershell.exe -NoExit -ExecutionPolicy Bypass -File \"{scriptPath}\" -ApiBase \"{apiBase}\" -ChatId \"{chatId}\"";
+        var extraEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["HIVEP_AUTH_TOKEN"] = token,
+            ["HIVEP_SERVER"] = apiBase
+        };
+        var pid = WindowsConsoleLauncher.LaunchVisible(conhostArgs, extraEnv);
+        return Ok(new { ok = true, mode = hivepExe is not null ? "hivep-cli" : "powershell", target = hivepExe ?? scriptPath, apiBase, pid });
+    }
+
+    private string ResolveApiBase()
+    {
+        var addresses = HttpContext.RequestServices.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses;
+        if (addresses is { Count: > 0 })
+        {
+            var raw = addresses.FirstOrDefault(a => a.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) ?? addresses.First();
+            raw = raw.Replace("://0.0.0.0", "://localhost", StringComparison.OrdinalIgnoreCase)
+                     .Replace("://[::]", "://localhost", StringComparison.OrdinalIgnoreCase)
+                     .Replace("://+", "://localhost", StringComparison.OrdinalIgnoreCase)
+                     .Replace("://*", "://localhost", StringComparison.OrdinalIgnoreCase);
+            return raw.TrimEnd('/');
+        }
+        return $"{Request.Scheme}://{Request.Host}";
     }
 
     public sealed record CreateChatDto(ChatType Type, string Name, List<int> MemberIds);
     public sealed record SendMsgDto(string Content, int? ReplyToMessageId = null, string? ForwardedFrom = null);
     public sealed record ToggleReactionDto(string Emoji);
+
+    private static class WindowsConsoleLauncher
+    {
+        private const uint CreateNewConsole = 0x00000010;
+        private const uint CreateUnicodeEnvironment = 0x00000400;
+        private const int StartfUseShowWindow = 0x00000001;
+        private const short SwShowNormal = 1;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO
+        {
+            public int cb;
+            public string? lpReserved;
+            public string? lpDesktop;
+            public string? lpTitle;
+            public int dwX;
+            public int dwY;
+            public int dwXSize;
+            public int dwYSize;
+            public int dwXCountChars;
+            public int dwYCountChars;
+            public int dwFillAttribute;
+            public int dwFlags;
+            public short wShowWindow;
+            public short cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION
+        {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public int dwProcessId;
+            public int dwThreadId;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(
+            string? lpApplicationName,
+            StringBuilder lpCommandLine,
+            IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes,
+            bool bInheritHandles,
+            uint dwCreationFlags,
+            IntPtr lpEnvironment,
+            string? lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo,
+            out PROCESS_INFORMATION lpProcessInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        public static int LaunchVisible(string conhostArgs, IReadOnlyDictionary<string, string> extraEnv)
+        {
+            var envMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                if (entry.Key is string k && entry.Value is string v)
+                    envMap[k] = v;
+            }
+            foreach (var kv in extraEnv)
+                envMap[kv.Key] = kv.Value;
+
+            var sbEnv = new StringBuilder();
+            foreach (var kv in envMap)
+                sbEnv.Append(kv.Key).Append('=').Append(kv.Value).Append('\0');
+            sbEnv.Append('\0');
+
+            var envBytes = Encoding.Unicode.GetBytes(sbEnv.ToString());
+            var envPtr = Marshal.AllocHGlobal(envBytes.Length);
+            try
+            {
+                Marshal.Copy(envBytes, 0, envPtr, envBytes.Length);
+                var conhostPath = Path.Combine(Environment.SystemDirectory, "conhost.exe");
+                var si = new STARTUPINFO
+                {
+                    cb = Marshal.SizeOf<STARTUPINFO>(),
+                    lpDesktop = @"WinSta0\Default",
+                    dwFlags = StartfUseShowWindow,
+                    wShowWindow = SwShowNormal
+                };
+                var cmdLine = new StringBuilder($"\"{conhostPath}\" {conhostArgs}");
+                if (!CreateProcessW(conhostPath, cmdLine, IntPtr.Zero, IntPtr.Zero, false, CreateNewConsole | CreateUnicodeEnvironment, envPtr, null, ref si, out var pi))
+                {
+                    si.lpDesktop = null;
+                    cmdLine = new StringBuilder($"\"{conhostPath}\" {conhostArgs}");
+                    if (!CreateProcessW(conhostPath, cmdLine, IntPtr.Zero, IntPtr.Zero, false, CreateNewConsole | CreateUnicodeEnvironment, envPtr, null, ref si, out pi))
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to launch CLI console window.");
+                }
+
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return pi.dwProcessId;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(envPtr);
+            }
+        }
+    }
 }

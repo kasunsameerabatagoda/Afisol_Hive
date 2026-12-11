@@ -50,9 +50,15 @@ public sealed class GeminiAgentService : IAgentService
 
     public async Task<AgentReply> ReplyAsync(AgentContext context, CancellationToken ct = default)
     {
+        if (CliChatIntent.IsMatch(context.Prompt))
+            return CliChatIntent.BuildReply(string.IsNullOrWhiteSpace(context.AgentName) ? "Gemini" : context.AgentName, context.ChatId);
+
         var apiKey = await ResolveApiKeyAsync(ct);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
+            if (_fallbackAgent is not null)
+                return await _fallbackAgent.ReplyAsync(context, ct);
+
             return new AgentReply(
                 Content: "Gemini: No API key configured. Set the `GEMINI_API_KEY` environment variable (or `Gemini:ApiKey` in appsettings.json) and restart the backend to get live Gemini responses.",
                 Summary: "Gemini API key not configured",
@@ -144,7 +150,8 @@ public sealed class GeminiAgentService : IAgentService
         var scopeRuleText = _scopeEnforcer is not null
             ? await _scopeEnforcer.GetAgentScopeSummaryAsync(context.AgentName, ct)
             : "";
-        var workspaceContext = $"Visible Members:\n{string.Join("\n", teamLines)}\n\nAI Agents:\n{string.Join("\n", agentLines)}\n\nVisible Project Tasks:\n{string.Join("\n", taskLines)}";
+        var currentUserLine = string.IsNullOrWhiteSpace(context.SenderName) ? "" : $"Current Logged-In User: {context.SenderName}\n\n";
+        var workspaceContext = $"{currentUserLine}Visible Members:\n{string.Join("\n", teamLines)}\n\nAI Agents:\n{string.Join("\n", agentLines)}\n\nVisible Project Tasks:\n{string.Join("\n", taskLines)}";
 
         var historyLines = context.RecentMessages
             .TakeLast(12)
@@ -526,6 +533,9 @@ public sealed class GeminiAgentService : IAgentService
         var apiKey = await ResolveApiKeyAsync(ct);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
+            if (_fallbackAgent is not null)
+                return await _fallbackAgent.UnderstandAsync(content, fileName, contentType, instruction, ct);
+
             return new DocumentUnderstanding(
                 Summary: $"Uploaded {fileName} to Gemini chat.",
                 DetailedAnalysis: "Set GEMINI_API_KEY to enable live Gemini multimodal analysis.",

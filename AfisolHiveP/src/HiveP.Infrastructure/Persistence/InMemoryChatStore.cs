@@ -6,7 +6,7 @@ using HiveP.Domain.Enums;
 
 namespace HiveP.Infrastructure.Persistence;
 
-public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAccessKeyStore
+public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAccessKeyStore, IMcpToolStore, IConnectorStore
 {
     private readonly ConcurrentDictionary<int, User> _users = new();
     private readonly ConcurrentDictionary<int, Chat> _chats = new();
@@ -19,6 +19,13 @@ public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAc
     private readonly List<ProjectTask> _tasks = new();
     private readonly List<AgentDefinition> _agents = new();
     private readonly List<AgentAccessKey> _keys = new();
+    private readonly List<McpServerDefinition> _mcpServers = new();
+    private readonly List<McpToolDefinition> _mcpTools = new();
+    private readonly Dictionary<int, HashSet<int>> _toolBindings = new();
+    private readonly List<ConnectorApiDefinition> _connectorApis = new();
+    private readonly List<ConnectorDataSourceDefinition> _connectorDataSources = new();
+    private readonly List<ConnectorTableMapping> _connectorMappings = new();
+    private readonly List<ConnectorSyncLog> _connectorSyncLogs = new();
     private readonly object _lock = new();
 
     private int _nextChatId = 10;
@@ -29,6 +36,12 @@ public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAc
     private int _nextTaskId = 10;
     private int _nextAgentId = 10;
     private int _nextKeyId = 10;
+    private int _nextMcpServerId = 1;
+    private int _nextMcpToolId = 10;
+    private int _nextConnectorApiId = 1;
+    private int _nextConnectorDsId = 1;
+    private int _nextConnectorMappingId = 1;
+    private int _nextConnectorLogId = 1;
 
     public const int BobUserId = 100;
     public const int GeminiUserId = 101;
@@ -89,6 +102,23 @@ public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAc
             new AgentAccessKey { Id = 3, AgentId = _agents[3].Id, AgentName = "Sales Agent", AgentDescription = _agents[3].Description, KeyName = "Sales CRM Connector", TokenPreview = "ak_live_E5dsAJYX...", CreatedAt = "11/24/2026, 02:16 AM", ExpiresAt = "01/22/2027", Status = "Active" },
             new AgentAccessKey { Id = 4, AgentId = _agents[2].Id, AgentName = "Business Analyst Agent", AgentDescription = _agents[2].Description, KeyName = "BA Spec Sync Key", TokenPreview = "ak_live_VGNwSILv...", CreatedAt = "11/25/2026, 05:35 PM", ExpiresAt = "01/25/2027", Status = "Active" },
         });
+
+        var nowText = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+        _mcpTools.AddRange(new[]
+        {
+            new McpToolDefinition { Id = 1, ToolName = "create_task", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "tasks", RequiredCapability = "create", ApprovalPolicy = "Auto-Execute if Scoped", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"priority\":{\"type\":\"string\"},\"assignee_name\":{\"type\":\"string\"}},\"required\":[\"title\"]}", Description = "Create a new ERP task with assignee, priority, and due date", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+            new McpToolDefinition { Id = 2, ToolName = "update_task", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "tasks", RequiredCapability = "update", ApprovalPolicy = "Auto-Execute if Scoped", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"task_title\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"}},\"required\":[\"task_title\"]}", Description = "Update task status or assignee", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+            new McpToolDefinition { Id = 3, ToolName = "delete_task", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "tasks", RequiredCapability = "update", ApprovalPolicy = "Require User Confirmation in Chat", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"task_title\":{\"type\":\"string\"}},\"required\":[\"task_title\"]}", Description = "Delete an existing ERP project task by title", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+            new McpToolDefinition { Id = 4, ToolName = "send_message", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "chat_files", RequiredCapability = "executeTools", ApprovalPolicy = "Auto-Execute if Scoped", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"recipient_name\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}},\"required\":[\"recipient_name\",\"message\"]}", Description = "Send a direct chat message to a team member or agent", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+            new McpToolDefinition { Id = 5, ToolName = "optimize_workload", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "tasks", RequiredCapability = "executeTools", ApprovalPolicy = "Auto-Execute if Scoped", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"department\":{\"type\":\"string\"}}}", Description = "Rebalance overdue and high-load employee task assignments", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+            new McpToolDefinition { Id = 6, ToolName = "read_attachment", SourceType = "Built-in ERP", SourceName = "Built-in ERP", ModuleKey = "chat_files", RequiredCapability = "accessFiles", ApprovalPolicy = "Read-Only Safe", InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"attachmentId\":{\"type\":\"string\"}},\"required\":[\"attachmentId\"]}", Description = "Analyze attached PDF, image, or document files in chat", IsSystemTool = true, Enabled = true, CreatedAt = nowText, UpdatedAt = nowText },
+        });
+        _toolBindings[1] = new HashSet<int> { 1, 2, 3 };
+        _toolBindings[2] = new HashSet<int> { 1, 2 };
+        _toolBindings[3] = new HashSet<int> { 1 };
+        _toolBindings[4] = new HashSet<int> { 1, 2 };
+        _toolBindings[5] = new HashSet<int> { 1, 3 };
+        _toolBindings[6] = new HashSet<int> { 1, 2 };
     }
 
     public Task<User?> GetUserAsync(int userId, CancellationToken ct = default)
@@ -550,6 +580,34 @@ public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAc
         }
     }
 
+    public Task<AgentAccessKey?> UpdateAccessKeyAsync(int id, int agentId, string keyName, string expiresAt, string status, string? secretKey = null, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var existing = _keys.FirstOrDefault(x => x.Id == id);
+            if (existing is null) return Task.FromResult<AgentAccessKey?>(null);
+
+            var agent = _agents.FirstOrDefault(a => a.Id == agentId);
+            existing.AgentId = agentId;
+            if (agent is not null)
+            {
+                existing.AgentName = agent.Name;
+                existing.AgentDescription = agent.Description;
+            }
+            existing.KeyName = keyName;
+            existing.ExpiresAt = expiresAt;
+            existing.Status = status;
+
+            var trimmedSecret = string.IsNullOrWhiteSpace(secretKey) ? null : secretKey.Trim();
+            if (trimmedSecret is not null)
+            {
+                existing.SecretKey = trimmedSecret;
+                existing.TokenPreview = trimmedSecret.Length > 11 ? $"{trimmedSecret[..11]}..." : trimmedSecret;
+            }
+            return Task.FromResult<AgentAccessKey?>(existing);
+        }
+    }
+
     public Task<string?> GetActiveSecretForAgentAsync(string agentName, CancellationToken ct = default)
     {
         lock (_lock)
@@ -562,19 +620,729 @@ public sealed class InMemoryChatStore : IChatStore, ITaskStore, IAgentStore, IAc
         }
     }
 
-    public Task RevokeAccessKeyAsync(int id, CancellationToken ct = default)
+    public Task<AccessKeySecretRecord?> GetAccessKeySecretRecordAsync(int keyId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var match = _keys.FirstOrDefault(k => k.Id == keyId);
+            if (match is null) return Task.FromResult<AccessKeySecretRecord?>(null);
+            return Task.FromResult<AccessKeySecretRecord?>(new AccessKeySecretRecord(
+                match.Id,
+                match.AgentId,
+                match.AgentName,
+                match.SecretKey,
+                match.ExpiresAt,
+                match.Status));
+        }
+    }
+
+    public Task<IReadOnlyList<AccessKeySecretRecord>> GetActiveAccessKeySecretsAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var list = _keys
+                .Where(k => string.Equals(k.Status, "Active", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(k.SecretKey))
+                .Select(k => new AccessKeySecretRecord(k.Id, k.AgentId, k.AgentName, k.SecretKey, k.ExpiresAt, k.Status))
+                .ToList();
+            return Task.FromResult<IReadOnlyList<AccessKeySecretRecord>>(list);
+        }
+    }
+
+    public Task<bool> RevokeAccessKeyAsync(int id, CancellationToken ct = default)
     {
         lock (_lock)
         {
             var k = _keys.FirstOrDefault(x => x.Id == id);
-            if (k is not null) k.Status = "Revoked";
+            if (k is null) return Task.FromResult(false);
+            k.Status = "Revoked";
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> DeleteAccessKeyAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var removed = _keys.RemoveAll(k => k.Id == id);
+            return Task.FromResult(removed > 0);
+        }
+    }
+
+    // IMcpToolStore
+    public Task<IReadOnlyList<McpServerDefinition>> GetMcpServersAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var list = _mcpServers.Select(s =>
+            {
+                var key = s.AccessKeyId.HasValue ? _keys.FirstOrDefault(k => k.Id == s.AccessKeyId.Value) : null;
+                return new McpServerDefinition
+                {
+                    Id = s.Id,
+                    Name = s.Name,
+                    Transport = s.Transport,
+                    EndpointOrCommand = s.EndpointOrCommand,
+                    AccessKeyId = s.AccessKeyId,
+                    AccessKeyName = key?.KeyName ?? (string.IsNullOrWhiteSpace(s.AccessKeyName) ? "None" : s.AccessKeyName),
+                    DefaultModule = s.DefaultModule,
+                    TimeoutSeconds = s.TimeoutSeconds,
+                    Status = s.Status,
+                    HealthStatus = s.HealthStatus,
+                    LastSyncedAt = s.LastSyncedAt,
+                    Description = s.Description,
+                    AllowedAgentsCsv = s.AllowedAgentsCsv,
+                    ToolCount = _mcpTools.Count(t => t.ServerId == s.Id),
+                    CreatedAt = s.CreatedAt,
+                    UpdatedAt = s.UpdatedAt
+                };
+            }).OrderByDescending(s => s.Id).ToList();
+            return Task.FromResult<IReadOnlyList<McpServerDefinition>>(list);
+        }
+    }
+
+    public Task<McpServerDefinition?> UpsertMcpServerAsync(McpServerDefinition server, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            var key = server.AccessKeyId.HasValue ? _keys.FirstOrDefault(k => k.Id == server.AccessKeyId.Value) : null;
+            if (server.Id <= 0)
+            {
+                var created = new McpServerDefinition
+                {
+                    Id = Interlocked.Increment(ref _nextMcpServerId),
+                    Name = server.Name,
+                    Transport = server.Transport,
+                    EndpointOrCommand = server.EndpointOrCommand,
+                    AccessKeyId = server.AccessKeyId,
+                    AccessKeyName = key?.KeyName ?? "None",
+                    DefaultModule = server.DefaultModule,
+                    TimeoutSeconds = server.TimeoutSeconds,
+                    Status = server.Status,
+                    HealthStatus = string.IsNullOrWhiteSpace(server.HealthStatus) ? "Not verified" : server.HealthStatus,
+                    LastSyncedAt = server.LastSyncedAt,
+                    Description = server.Description,
+                    AllowedAgentsCsv = server.AllowedAgentsCsv,
+                    ToolCount = 0,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _mcpServers.Add(created);
+                return Task.FromResult<McpServerDefinition?>(created);
+            }
+
+            var existing = _mcpServers.FirstOrDefault(x => x.Id == server.Id);
+            if (existing is null) return Task.FromResult<McpServerDefinition?>(null);
+
+            existing.Name = server.Name;
+            existing.Transport = server.Transport;
+            existing.EndpointOrCommand = server.EndpointOrCommand;
+            existing.AccessKeyId = server.AccessKeyId;
+            existing.AccessKeyName = key?.KeyName ?? "None";
+            existing.DefaultModule = server.DefaultModule;
+            existing.TimeoutSeconds = server.TimeoutSeconds;
+            existing.Status = server.Status;
+            existing.Description = server.Description;
+            existing.AllowedAgentsCsv = server.AllowedAgentsCsv;
+            existing.UpdatedAt = now;
+            existing.ToolCount = _mcpTools.Count(t => t.ServerId == existing.Id);
+            return Task.FromResult<McpServerDefinition?>(existing);
+        }
+    }
+
+    public Task<bool> UpdateMcpServerHealthAsync(int id, string status, string healthStatus, string lastSyncedAt, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var existing = _mcpServers.FirstOrDefault(x => x.Id == id);
+            if (existing is null) return Task.FromResult(false);
+            existing.Status = status;
+            existing.HealthStatus = healthStatus;
+            existing.LastSyncedAt = lastSyncedAt;
+            existing.UpdatedAt = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> DeleteMcpServerAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var removedToolIds = _mcpTools.Where(t => t.ServerId == id).Select(t => t.Id).ToList();
+            foreach (var tid in removedToolIds) _toolBindings.Remove(tid);
+            _mcpTools.RemoveAll(t => t.ServerId == id);
+            return Task.FromResult(_mcpServers.RemoveAll(s => s.Id == id) > 0);
+        }
+    }
+
+    public Task<IReadOnlyList<McpToolDefinition>> GetMcpToolsAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var list = _mcpTools.Select(t =>
+            {
+                var agentNames = _toolBindings.TryGetValue(t.Id, out var ids)
+                    ? _agents.Where(a => ids.Contains(a.Id)).OrderBy(a => a.Name).Select(a => a.Name).ToList()
+                    : new List<string>();
+                var server = t.ServerId.HasValue ? _mcpServers.FirstOrDefault(s => s.Id == t.ServerId.Value) : null;
+                return new McpToolDefinition
+                {
+                    Id = t.Id,
+                    ServerId = t.ServerId,
+                    ToolName = t.ToolName,
+                    SourceType = t.SourceType,
+                    SourceName = server?.Name ?? t.SourceName,
+                    ModuleKey = t.ModuleKey,
+                    RequiredCapability = t.RequiredCapability,
+                    ApprovalPolicy = t.ApprovalPolicy,
+                    InputSchemaJson = t.InputSchemaJson,
+                    Description = t.Description,
+                    IsSystemTool = t.IsSystemTool,
+                    Enabled = t.Enabled,
+                    AssignedAgentsCsv = string.Join(", ", agentNames),
+                    CreatedAt = t.CreatedAt,
+                    UpdatedAt = t.UpdatedAt
+                };
+            }).OrderBy(t => t.IsSystemTool ? 0 : 1).ThenBy(t => t.ToolName).ToList();
+            return Task.FromResult<IReadOnlyList<McpToolDefinition>>(list);
+        }
+    }
+
+    public Task<McpToolDefinition?> UpsertMcpToolAsync(McpToolDefinition tool, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            var server = tool.ServerId.HasValue ? _mcpServers.FirstOrDefault(s => s.Id == tool.ServerId.Value) : null;
+            if (tool.Id <= 0)
+            {
+                var created = new McpToolDefinition
+                {
+                    Id = Interlocked.Increment(ref _nextMcpToolId),
+                    ServerId = tool.ServerId,
+                    ToolName = tool.ToolName,
+                    SourceType = tool.SourceType,
+                    SourceName = server?.Name ?? (string.IsNullOrWhiteSpace(tool.SourceName) ? tool.SourceType : tool.SourceName),
+                    ModuleKey = tool.ModuleKey,
+                    RequiredCapability = tool.RequiredCapability,
+                    ApprovalPolicy = tool.ApprovalPolicy,
+                    InputSchemaJson = tool.InputSchemaJson,
+                    Description = tool.Description,
+                    IsSystemTool = tool.IsSystemTool,
+                    Enabled = tool.Enabled,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _mcpTools.Add(created);
+                return Task.FromResult<McpToolDefinition?>(created);
+            }
+
+            var existing = _mcpTools.FirstOrDefault(t => t.Id == tool.Id);
+            if (existing is null) return Task.FromResult<McpToolDefinition?>(null);
+
+            existing.ServerId = existing.IsSystemTool ? null : tool.ServerId;
+            existing.ToolName = existing.IsSystemTool ? existing.ToolName : tool.ToolName;
+            existing.SourceType = existing.IsSystemTool ? "Built-in ERP" : tool.SourceType;
+            existing.SourceName = existing.IsSystemTool ? "Built-in ERP" : (server?.Name ?? (string.IsNullOrWhiteSpace(tool.SourceName) ? tool.SourceType : tool.SourceName));
+            existing.ModuleKey = tool.ModuleKey;
+            existing.RequiredCapability = tool.RequiredCapability;
+            existing.ApprovalPolicy = tool.ApprovalPolicy;
+            existing.InputSchemaJson = tool.InputSchemaJson;
+            existing.Description = tool.Description;
+            existing.Enabled = tool.Enabled;
+            existing.UpdatedAt = now;
+            return Task.FromResult<McpToolDefinition?>(existing);
+        }
+    }
+
+    public Task SetToolAgentBindingsAsync(int toolId, IEnumerable<int> agentIds, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _toolBindings[toolId] = agentIds.Where(id => id > 0).ToHashSet();
         }
         return Task.CompletedTask;
     }
 
-    public Task DeleteAccessKeyAsync(int id, CancellationToken ct = default)
+    public Task<McpToolDefinition?> UpsertSyncedMcpToolAsync(
+        int serverId,
+        string sourceName,
+        string toolName,
+        string description,
+        string inputSchemaJson,
+        string defaultModule,
+        string allowedAgentsCsv,
+        CancellationToken ct = default)
     {
-        lock (_lock) { _keys.RemoveAll(k => k.Id == id); }
+        lock (_lock)
+        {
+            var cleanToolName = toolName?.Trim() ?? string.Empty;
+            if (serverId <= 0 || string.IsNullOrWhiteSpace(cleanToolName))
+                return Task.FromResult<McpToolDefinition?>(null);
+
+            var now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            var server = _mcpServers.FirstOrDefault(s => s.Id == serverId);
+            var resolvedSourceName = !string.IsNullOrWhiteSpace(server?.Name)
+                ? server!.Name
+                : (!string.IsNullOrWhiteSpace(sourceName) ? sourceName.Trim() : "MCP Server");
+            var schema = string.IsNullOrWhiteSpace(inputSchemaJson) ? "{}" : inputSchemaJson.Trim();
+            var module = string.IsNullOrWhiteSpace(defaultModule) ? "tasks" : defaultModule.Trim();
+
+            var existing = _mcpTools.FirstOrDefault(t =>
+                t.ServerId == serverId &&
+                string.Equals(t.ToolName, cleanToolName, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null)
+            {
+                existing.Description = description ?? string.Empty;
+                existing.InputSchemaJson = schema;
+                existing.SourceName = resolvedSourceName;
+                existing.UpdatedAt = now;
+            }
+            else
+            {
+                existing = new McpToolDefinition
+                {
+                    Id = Interlocked.Increment(ref _nextMcpToolId),
+                    ServerId = serverId,
+                    ToolName = cleanToolName,
+                    SourceType = "MCP Server",
+                    SourceName = resolvedSourceName,
+                    ModuleKey = module,
+                    RequiredCapability = "executeTools",
+                    ApprovalPolicy = "Require User Confirmation in Chat",
+                    InputSchemaJson = schema,
+                    Description = description ?? string.Empty,
+                    IsSystemTool = false,
+                    Enabled = true,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _mcpTools.Add(existing);
+
+                if (!string.IsNullOrWhiteSpace(allowedAgentsCsv))
+                {
+                    var tokens = allowedAgentsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var matchingIds = _agents
+                        .Where(a => tokens.Any(tok => string.Equals(tok, a.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+                        .Select(a => a.Id)
+                        .ToHashSet();
+                    if (matchingIds.Count > 0)
+                        _toolBindings[existing.Id] = matchingIds;
+                }
+            }
+
+            var agentNames = _toolBindings.TryGetValue(existing.Id, out var ids)
+                ? _agents.Where(a => ids.Contains(a.Id)).OrderBy(a => a.Name).Select(a => a.Name).ToList()
+                : new List<string>();
+
+            return Task.FromResult<McpToolDefinition?>(new McpToolDefinition
+            {
+                Id = existing.Id,
+                ServerId = existing.ServerId,
+                ToolName = existing.ToolName,
+                SourceType = existing.SourceType,
+                SourceName = resolvedSourceName,
+                ModuleKey = existing.ModuleKey,
+                RequiredCapability = existing.RequiredCapability,
+                ApprovalPolicy = existing.ApprovalPolicy,
+                InputSchemaJson = existing.InputSchemaJson,
+                Description = existing.Description,
+                IsSystemTool = existing.IsSystemTool,
+                Enabled = existing.Enabled,
+                AssignedAgentsCsv = string.Join(", ", agentNames),
+                CreatedAt = existing.CreatedAt,
+                UpdatedAt = existing.UpdatedAt
+            });
+        }
+    }
+
+    public Task<bool> DeleteMcpToolAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var existing = _mcpTools.FirstOrDefault(t => t.Id == id);
+            if (existing is null) return Task.FromResult(false);
+            if (existing.IsSystemTool)
+                throw new InvalidOperationException("Built-in ERP system tools cannot be deleted.");
+            _toolBindings.Remove(id);
+            return Task.FromResult(_mcpTools.Remove(existing));
+        }
+    }
+
+    // IConnectorStore
+    public Task<IReadOnlyList<ConnectorApiDefinition>> GetConnectorApisAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var list = _connectorApis.Select(a =>
+            {
+                var key = a.AccessKeyId.HasValue ? _keys.FirstOrDefault(k => k.Id == a.AccessKeyId.Value) : null;
+                return new ConnectorApiDefinition
+                {
+                    Id = a.Id,
+                    Name = a.Name,
+                    Protocol = a.Protocol,
+                    BaseUrl = a.BaseUrl,
+                    AuthType = a.AuthType,
+                    AccessKeyId = a.AccessKeyId,
+                    AccessKeyName = key?.KeyName ?? "None",
+                    SecretCiphertext = null,
+                    HasSecret = !string.IsNullOrEmpty(a.SecretCiphertext),
+                    AccessMode = a.AccessMode,
+                    ModuleKey = a.ModuleKey,
+                    AllowedAgentsJson = a.AllowedAgentsJson,
+                    TimeoutSeconds = a.TimeoutSeconds,
+                    HeadersJson = a.HeadersJson,
+                    Status = a.Status,
+                    HealthStatus = a.HealthStatus,
+                    Description = a.Description,
+                    CreatedAt = a.CreatedAt,
+                    UpdatedAt = a.UpdatedAt
+                };
+            }).OrderByDescending(a => a.Id).ToList();
+            return Task.FromResult<IReadOnlyList<ConnectorApiDefinition>>(list);
+        }
+    }
+
+    public Task<ConnectorApiDefinition?> UpsertConnectorApiAsync(ConnectorApiDefinition api, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            var key = api.AccessKeyId.HasValue ? _keys.FirstOrDefault(k => k.Id == api.AccessKeyId.Value) : null;
+            if (api.Id <= 0)
+            {
+                var created = new ConnectorApiDefinition
+                {
+                    Id = Interlocked.Increment(ref _nextConnectorApiId),
+                    Name = api.Name,
+                    Protocol = api.Protocol,
+                    BaseUrl = api.BaseUrl,
+                    AuthType = api.AuthType,
+                    AccessKeyId = api.AccessKeyId,
+                    AccessKeyName = key?.KeyName ?? "None",
+                    SecretCiphertext = string.IsNullOrEmpty(api.SecretCiphertext) ? null : api.SecretCiphertext,
+                    HasSecret = !string.IsNullOrEmpty(api.SecretCiphertext),
+                    AccessMode = api.AccessMode,
+                    ModuleKey = api.ModuleKey,
+                    AllowedAgentsJson = api.AllowedAgentsJson,
+                    TimeoutSeconds = api.TimeoutSeconds,
+                    HeadersJson = api.HeadersJson,
+                    Status = api.Status,
+                    HealthStatus = string.IsNullOrWhiteSpace(api.HealthStatus) ? "Not verified" : api.HealthStatus,
+                    Description = api.Description,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _connectorApis.Add(created);
+                return Task.FromResult<ConnectorApiDefinition?>(new ConnectorApiDefinition
+                {
+                    Id = created.Id,
+                    Name = created.Name,
+                    Protocol = created.Protocol,
+                    BaseUrl = created.BaseUrl,
+                    AuthType = created.AuthType,
+                    AccessKeyId = created.AccessKeyId,
+                    AccessKeyName = created.AccessKeyName,
+                    HasSecret = created.HasSecret,
+                    AccessMode = created.AccessMode,
+                    ModuleKey = created.ModuleKey,
+                    AllowedAgentsJson = created.AllowedAgentsJson,
+                    TimeoutSeconds = created.TimeoutSeconds,
+                    HeadersJson = created.HeadersJson,
+                    Status = created.Status,
+                    HealthStatus = created.HealthStatus,
+                    Description = created.Description,
+                    CreatedAt = created.CreatedAt,
+                    UpdatedAt = created.UpdatedAt
+                });
+            }
+
+            var existing = _connectorApis.FirstOrDefault(x => x.Id == api.Id);
+            if (existing is null) return Task.FromResult<ConnectorApiDefinition?>(null);
+
+            existing.Name = api.Name;
+            existing.Protocol = api.Protocol;
+            existing.BaseUrl = api.BaseUrl;
+            existing.AuthType = api.AuthType;
+            existing.AccessKeyId = api.AccessKeyId;
+            existing.AccessKeyName = key?.KeyName ?? "None";
+            if (!string.IsNullOrEmpty(api.SecretCiphertext))
+                existing.SecretCiphertext = api.SecretCiphertext;
+            existing.HasSecret = !string.IsNullOrEmpty(existing.SecretCiphertext);
+            existing.AccessMode = api.AccessMode;
+            existing.ModuleKey = api.ModuleKey;
+            existing.AllowedAgentsJson = api.AllowedAgentsJson;
+            existing.TimeoutSeconds = api.TimeoutSeconds;
+            existing.HeadersJson = api.HeadersJson;
+            existing.Status = api.Status;
+            existing.Description = api.Description;
+            existing.UpdatedAt = now;
+
+            return Task.FromResult<ConnectorApiDefinition?>(new ConnectorApiDefinition
+            {
+                Id = existing.Id,
+                Name = existing.Name,
+                Protocol = existing.Protocol,
+                BaseUrl = existing.BaseUrl,
+                AuthType = existing.AuthType,
+                AccessKeyId = existing.AccessKeyId,
+                AccessKeyName = existing.AccessKeyName,
+                HasSecret = existing.HasSecret,
+                AccessMode = existing.AccessMode,
+                ModuleKey = existing.ModuleKey,
+                AllowedAgentsJson = existing.AllowedAgentsJson,
+                TimeoutSeconds = existing.TimeoutSeconds,
+                HeadersJson = existing.HeadersJson,
+                Status = existing.Status,
+                HealthStatus = existing.HealthStatus,
+                Description = existing.Description,
+                CreatedAt = existing.CreatedAt,
+                UpdatedAt = existing.UpdatedAt
+            });
+        }
+    }
+
+    public Task<bool> UpdateConnectorApiHealthAsync(int id, string status, string healthStatus, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var existing = _connectorApis.FirstOrDefault(x => x.Id == id);
+            if (existing is null) return Task.FromResult(false);
+            existing.Status = status;
+            existing.HealthStatus = healthStatus;
+            existing.UpdatedAt = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<string?> GetConnectorApiSecretAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(_connectorApis.FirstOrDefault(x => x.Id == id)?.SecretCiphertext);
+        }
+    }
+
+    public Task<bool> DeleteConnectorApiAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock) { return Task.FromResult(_connectorApis.RemoveAll(x => x.Id == id) > 0); }
+    }
+
+    public Task<IReadOnlyList<ConnectorDataSourceDefinition>> GetConnectorDataSourcesAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var list = _connectorDataSources.Select(d => new ConnectorDataSourceDefinition
+            {
+                Id = d.Id,
+                Name = d.Name,
+                Mode = d.Mode,
+                ModuleKey = d.ModuleKey,
+                Status = d.Status,
+                SourceEngine = d.SourceEngine,
+                SourceHost = d.SourceHost,
+                SourcePort = d.SourcePort,
+                SourceDatabase = d.SourceDatabase,
+                SourceUsername = d.SourceUsername,
+                SourcePasswordCiphertext = null,
+                HasSourcePassword = !string.IsNullOrEmpty(d.SourcePasswordCiphertext),
+                SslMode = d.SslMode,
+                AllowedAgentsJson = d.AllowedAgentsJson,
+                TargetDestination = d.TargetDestination,
+                TargetEngine = d.TargetEngine,
+                TargetHost = d.TargetHost,
+                TargetPort = d.TargetPort,
+                TargetDatabase = d.TargetDatabase,
+                TargetUsername = d.TargetUsername,
+                TargetPasswordCiphertext = null,
+                HasTargetPassword = !string.IsNullOrEmpty(d.TargetPasswordCiphertext),
+                SyncMode = d.SyncMode,
+                Schedule = d.Schedule,
+                LastSyncStatus = d.LastSyncStatus,
+                RowsSynced = d.RowsSynced,
+                CreatedAt = d.CreatedAt,
+                UpdatedAt = d.UpdatedAt,
+                Mappings = _connectorMappings.Where(m => m.DataSourceId == d.Id).ToList(),
+                RecentLogs = _connectorSyncLogs.Where(l => l.DataSourceId == d.Id).OrderByDescending(l => l.Id).Take(10).ToList()
+            }).OrderByDescending(d => d.Id).ToList();
+            return Task.FromResult<IReadOnlyList<ConnectorDataSourceDefinition>>(list);
+        }
+    }
+
+    public Task<ConnectorDataSourceDefinition?> UpsertConnectorDataSourceAsync(ConnectorDataSourceDefinition ds, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            ConnectorDataSourceDefinition target;
+            if (ds.Id <= 0)
+            {
+                target = new ConnectorDataSourceDefinition
+                {
+                    Id = Interlocked.Increment(ref _nextConnectorDsId),
+                    CreatedAt = now,
+                    LastSyncStatus = "Never synced",
+                    RowsSynced = 0
+                };
+                _connectorDataSources.Add(target);
+            }
+            else
+            {
+                var found = _connectorDataSources.FirstOrDefault(x => x.Id == ds.Id);
+                if (found is null) return Task.FromResult<ConnectorDataSourceDefinition?>(null);
+                target = found;
+            }
+
+            target.Name = ds.Name;
+            target.Mode = ds.Mode;
+            target.ModuleKey = ds.ModuleKey;
+            target.Status = ds.Status;
+            target.SourceEngine = ds.SourceEngine;
+            target.SourceHost = ds.SourceHost;
+            target.SourcePort = ds.SourcePort;
+            target.SourceDatabase = ds.SourceDatabase;
+            target.SourceUsername = ds.SourceUsername;
+            if (!string.IsNullOrEmpty(ds.SourcePasswordCiphertext))
+                target.SourcePasswordCiphertext = ds.SourcePasswordCiphertext;
+            target.HasSourcePassword = !string.IsNullOrEmpty(target.SourcePasswordCiphertext);
+            target.SslMode = ds.SslMode;
+            target.AllowedAgentsJson = ds.AllowedAgentsJson;
+            target.TargetDestination = ds.TargetDestination;
+            target.TargetEngine = ds.TargetEngine;
+            target.TargetHost = ds.TargetHost;
+            target.TargetPort = ds.TargetPort;
+            target.TargetDatabase = ds.TargetDatabase;
+            target.TargetUsername = ds.TargetUsername;
+            if (!string.IsNullOrEmpty(ds.TargetPasswordCiphertext))
+                target.TargetPasswordCiphertext = ds.TargetPasswordCiphertext;
+            target.HasTargetPassword = !string.IsNullOrEmpty(target.TargetPasswordCiphertext);
+            target.SyncMode = ds.SyncMode;
+            target.Schedule = ds.Schedule;
+            target.UpdatedAt = now;
+
+            return Task.FromResult<ConnectorDataSourceDefinition?>(new ConnectorDataSourceDefinition
+            {
+                Id = target.Id,
+                Name = target.Name,
+                Mode = target.Mode,
+                ModuleKey = target.ModuleKey,
+                Status = target.Status,
+                SourceEngine = target.SourceEngine,
+                SourceHost = target.SourceHost,
+                SourcePort = target.SourcePort,
+                SourceDatabase = target.SourceDatabase,
+                SourceUsername = target.SourceUsername,
+                HasSourcePassword = target.HasSourcePassword,
+                SslMode = target.SslMode,
+                AllowedAgentsJson = target.AllowedAgentsJson,
+                TargetDestination = target.TargetDestination,
+                TargetEngine = target.TargetEngine,
+                TargetHost = target.TargetHost,
+                TargetPort = target.TargetPort,
+                TargetDatabase = target.TargetDatabase,
+                TargetUsername = target.TargetUsername,
+                HasTargetPassword = target.HasTargetPassword,
+                SyncMode = target.SyncMode,
+                Schedule = target.Schedule,
+                LastSyncStatus = target.LastSyncStatus,
+                RowsSynced = target.RowsSynced,
+                CreatedAt = target.CreatedAt,
+                UpdatedAt = target.UpdatedAt
+            });
+        }
+    }
+
+    public Task<IReadOnlyList<ConnectorTableMapping>> GetConnectorTableMappingsAsync(int dataSourceId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<ConnectorTableMapping>>(
+                _connectorMappings.Where(m => m.DataSourceId == dataSourceId).OrderBy(m => m.Id).ToList());
+        }
+    }
+
+    public Task SetConnectorTableMappingsAsync(int dataSourceId, IEnumerable<ConnectorTableMapping> mappings, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _connectorMappings.RemoveAll(m => m.DataSourceId == dataSourceId);
+            foreach (var m in mappings)
+            {
+                _connectorMappings.Add(new ConnectorTableMapping
+                {
+                    Id = Interlocked.Increment(ref _nextConnectorMappingId),
+                    DataSourceId = dataSourceId,
+                    SourceTable = m.SourceTable,
+                    WatermarkColumn = m.WatermarkColumn,
+                    TargetTable = m.TargetTable,
+                    Enabled = m.Enabled
+                });
+            }
+        }
         return Task.CompletedTask;
+    }
+
+    public Task<bool> UpdateConnectorDataSourceSyncStatusAsync(
+        int id,
+        string status,
+        string lastSyncStatus,
+        long rowsSynced,
+        string startedAt,
+        string completedAt,
+        string logStatus,
+        string logMessage,
+        CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var ds = _connectorDataSources.FirstOrDefault(x => x.Id == id);
+            if (ds is null) return Task.FromResult(false);
+            ds.Status = status;
+            ds.LastSyncStatus = lastSyncStatus;
+            ds.RowsSynced += rowsSynced;
+            ds.UpdatedAt = completedAt;
+            _connectorSyncLogs.Add(new ConnectorSyncLog
+            {
+                Id = Interlocked.Increment(ref _nextConnectorLogId),
+                DataSourceId = id,
+                StartedAt = startedAt,
+                CompletedAt = completedAt,
+                RowsSynced = rowsSynced,
+                Status = logStatus,
+                Message = logMessage
+            });
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<IReadOnlyList<ConnectorSyncLog>> GetConnectorSyncLogsAsync(int dataSourceId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<ConnectorSyncLog>>(
+                _connectorSyncLogs.Where(l => l.DataSourceId == dataSourceId).OrderByDescending(l => l.Id).Take(20).ToList());
+        }
+    }
+
+    public Task<(string? SourcePasswordCiphertext, string? TargetPasswordCiphertext)?> GetConnectorDataSourceSecretsAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var ds = _connectorDataSources.FirstOrDefault(x => x.Id == id);
+            if (ds is null) return Task.FromResult<(string?, string?)?>(null);
+            return Task.FromResult<(string?, string?)?>((ds.SourcePasswordCiphertext, ds.TargetPasswordCiphertext));
+        }
+    }
+
+    public Task<bool> DeleteConnectorDataSourceAsync(int id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _connectorMappings.RemoveAll(m => m.DataSourceId == id);
+            _connectorSyncLogs.RemoveAll(l => l.DataSourceId == id);
+            return Task.FromResult(_connectorDataSources.RemoveAll(d => d.Id == id) > 0);
+        }
     }
 }

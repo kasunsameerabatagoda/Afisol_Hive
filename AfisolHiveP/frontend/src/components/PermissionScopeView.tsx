@@ -78,7 +78,7 @@ const DEPARTMENTS = ['HR Department', 'Finance Department', 'IT Department', 'Ma
 const MODULES: { key: ModuleKey; label: string; dept: string | null; desc: string }[] = [
   { key: 'hr', label: 'HR Module', dept: 'HR Department', desc: 'Leave, onboarding, employee records' },
   { key: 'finance', label: 'Finance Module', dept: 'Finance Department', desc: 'Invoices, budgets, payroll, expenses' },
-  { key: 'it', label: 'IT Module', dept: 'IT Department', desc: 'Servers, access keys, deployments' },
+  { key: 'it', label: 'IT Module', dept: 'IT Department', desc: 'Servers, credentials & secrets, deployments' },
   { key: 'marketing', label: 'Marketing Module', dept: 'Marketing Department', desc: 'Campaigns, leads, brand assets' },
   { key: 'tasks', label: 'Tasks & Workload', dept: null, desc: 'Create, update, reassign tasks within scope' },
   { key: 'chat_files', label: 'Chat & Attachments', dept: null, desc: 'Analyze uploaded files & send replies' }
@@ -304,21 +304,6 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
     setIsDirty(true);
   }
 
-  function toggleStrict(strict: boolean) {
-    if (!draft) return;
-    const nextCaps = structuredClone(draft.moduleCapabilities);
-    if (strict) {
-      MODULES.forEach(m => {
-        nextCaps[m.key].crossDepartment = false;
-        if (m.dept && !draft.allowedDepartments.includes(m.dept)) {
-          nextCaps[m.key] = { read: false, create: false, update: false, executeTools: false, accessFiles: false, crossDepartment: false };
-        }
-      });
-    }
-    setDraft({ ...draft, presetName: 'Custom', strictScopeEnforcement: strict, moduleCapabilities: nextCaps });
-    setIsDirty(true);
-  }
-
   function toggleCap(modKey: ModuleKey, capKey: CapKey, checked: boolean) {
     if (!draft) return;
     const nextCaps = structuredClone(draft.moduleCapabilities);
@@ -402,7 +387,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
           <h2>Permission &amp; Scope</h2>
         </div>
         <div className="panel" style={{ maxWidth: 620 }}>
-          <div style={{ fontSize: 15, color: 'var(--navy)', marginBottom: 8 }}>🔒 Admin Privileges Required</div>
+          <div style={{ fontSize: 15, color: '#000000', marginBottom: 8 }}>🔒 Admin Privileges Required</div>
           <p style={{ color: 'var(--muted)', marginBottom: 14, lineHeight: 1.5 }}>
             Permission &amp; Scope configuration is restricted strictly to <strong>ADMIN</strong> accounts ({accessError}).
             Sign in as an Administrator (e.g., <strong>Lasitha</strong>) to configure User-wise and AI Agent-wise scopes.
@@ -485,8 +470,8 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
 
         <div className="perm-toolbar">
           <input
-            className="chat-search"
-            style={{ width: 250, margin: 0 }}
+            className="chat-search col-md-6"
+            style={{ margin: 0 }}
             placeholder="Search agent, user, or role..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
@@ -511,7 +496,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
         {/* Left: Matrix Table */}
         <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
           <div style={{ padding: '11px 14px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--navy)' }}>{activeTab === 'Agent' ? 'AI Agents Permission Matrix' : 'Users Permission Matrix'}</span>
+            <span style={{ color: '#000000' }}>{activeTab === 'Agent' ? 'AI Agents Permission Matrix' : 'Users Permission Matrix'}</span>
             <span style={{ fontSize: 11, color: 'var(--muted)' }}>Click a row to edit scope</span>
           </div>
           <table className="data-table" style={{ border: 'none', borderRadius: 0 }}>
@@ -600,7 +585,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
                 <div>
-                  <div style={{ fontSize: 15, color: 'var(--navy)' }}>
+                  <div style={{ fontSize: 15, color: '#000000' }}>
                     {draft.displayName} {isDirty && <span className="code-chip" style={{ color: '#b45309', background: '#fffbeb', borderColor: '#fde68a' }}>Unsaved</span>}
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{draft.subtitle}</div>
@@ -653,39 +638,6 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
                 )}
               </div>
 
-              <div style={{ background: '#f8fafc', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={draft.strictScopeEnforcement}
-                    onChange={e => toggleStrict(e.target.checked)}
-                    style={{ marginTop: 2 }}
-                  />
-                  <div>
-                    <div style={{ fontSize: 12.5, color: 'var(--navy)' }}>Restrict strictly to assigned scope</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                      Blocks out-of-scope prompts, tools, files &amp; cross-agent delegation in .NET + PostgreSQL
-                    </div>
-                  </div>
-                </label>
-
-                <div style={{ marginTop: 8 }}>
-                  <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 4 }}>Blocked-Action Refusal Message</div>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={draft.blockedResponseTemplate}
-                    onChange={e => { setDraft({ ...draft, blockedResponseTemplate: e.target.value }); setIsDirty(true); }}
-                    style={{ width: '100%', padding: 7, borderRadius: 6, border: '1px solid var(--border)', fontSize: 12, resize: 'none' }}
-                  />
-                </div>
-
-                <div className="perm-preview-box">
-                  <div style={{ fontSize: 11, marginBottom: 2 }}>Live Chat Refusal Preview:</div>
-                  <div>{draft.displayName}: &quot;{draft.blockedResponseTemplate || 'Action blocked by policy.'}&quot;</div>
-                </div>
-              </div>
-
               <div>
                 <div style={{ fontSize: 12, marginBottom: 6 }}>Module Capabilities</div>
                 {MODULES.map(m => {
@@ -694,7 +646,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
                   return (
                     <div key={m.key} className={`perm-mod-card ${locked ? 'locked' : ''}`}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 12, color: 'var(--navy)' }}>{m.label}</span>
+                        <span style={{ fontSize: 12, color: '#000000' }}>{m.label}</span>
                         <span style={{ fontSize: 10.5, color: locked ? '#dc2626' : 'var(--muted)' }}>
                           {locked ? 'Locked by Dept Scope' : m.desc}
                         </span>
@@ -720,7 +672,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
                 })}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
                 <button className="btn" onClick={() => {
                   const orig = currentList.find(x => x.targetId === selectedId);
                   if (orig) { setDraft(structuredClone(orig)); setIsDirty(false); }
@@ -745,7 +697,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
         <div className="modal-backdrop" onClick={() => setShowTestModal(false)}>
           <div className="modal" style={{ width: 520 }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <span style={{ fontSize: 15, color: 'var(--navy)' }}>Test Scope Simulator (Dry-Run)</span>
+              <span style={{ fontSize: 15, color: '#000000' }}>Test Scope Simulator (Dry-Run)</span>
               <button className="btn btn-sm" onClick={() => setShowTestModal(false)}>✕</button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
@@ -805,7 +757,7 @@ export default function PermissionScopeView({ token, currentUserId, onRequireSwi
         <div className="modal-backdrop" onClick={() => setShowAuditModal(false)}>
           <div className="modal" style={{ width: 680 }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <span style={{ fontSize: 15, color: 'var(--navy)' }}>Scope Enforcement Audit Log</span>
+              <span style={{ fontSize: 15, color: '#000000' }}>Scope Enforcement Audit Log</span>
               <button className="btn btn-sm" onClick={() => setShowAuditModal(false)}>✕</button>
             </div>
             <div style={{ maxHeight: 340, overflowY: 'auto' }}>

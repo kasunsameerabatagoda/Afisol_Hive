@@ -47,3 +47,20 @@ Frontend (React/TS)  ──►  Controller (HiveP.Api)  ──►  BLL (HiveP.BL
 - **Parameter Prefix:** Prefix all SQL parameters with `p_` (e.g., `p_target_type`, `p_target_id`) to avoid ambiguity with table column names.
 - **Identifier Quoting:** Tables in `afisol_hivep` use lowercase table names (`users`, `agents`, `departments`, `permission_scopes`, `scope_audit_logs`) with **double-quoted PascalCase columns** (`"Id"`, `"TargetType"`, `"TargetId"`, `"CreatedAt"`). Always double-quote column names inside procedure/function bodies.
 - **Security:** Never hardcode connection strings, passwords, JWT secrets, or API keys in source files. Load credentials from environment variables or User Secrets.
+- **Dual Database Support:** Both PostgreSQL (`afisol_hivep` via `Npgsql`) and Microsoft SQL Server (`afisol_hive` via `Microsoft.Data.SqlClient`) stored procedures must stay in parity for production features (`deploy/permission_scopes_sp.sql` and `deploy/afisol_hive_sqlserver.sql`).
+
+---
+
+## 4. UI Layout & Navigation Standards (Nifty Theme)
+
+All new and updated frontend views in `AfisolHiveP/frontend/src/` MUST follow the **AFISOL Hive Nifty Theme** and the **Standard List View + Separate Create/Edit Page** pattern:
+
+- **Strict Existing Theme Reuse:**
+  - All views MUST reuse existing CSS tokens and classes from `frontend/src/index.css` (`--bg: #f1f4f9`, `--surface: #ffffff`, `--navy: #19356b`, `--border: #e2e8f0`, `--text: #000000`, `font-weight: 400 !important`, `.page-head`, `.panel`, `.data-table`, `.btn`, `.btn-primary`, `.btn-white`, `.btn-sm`, `.chat-search`) without changing existing colors, font weights, border radii, or visual theme styling.
+- **Standard List View (`view` index screens, e.g., `AI Agents`):**
+  - Flush `.page-head` header (`<h2>` title on the left + `.btn-white` primary action such as `+ Add Agent` on the right).
+  - Full-width white `.data-table` card matching existing table styling with clickable rows (`clickable-row`: `cursor: pointer`, `--navy-light` `#eef4ff` hover/focus highlight, `Enter`/`Space` keyboard activation) navigating directly to Edit mode—no `Actions` column or inline row `Edit`/`Delete` buttons.
+- **Separate Create / Edit Page Pattern (No Create/Edit Modals for Primary CRUD):**
+  - Clicking `+ Add <Entity>` or clicking any table row on a primary resource (starting with **AI Agents**) MUST navigate to a dedicated full-page form view (e.g. `view === 'agent-form'`) inside `.workspace`, keeping the parent module highlighted in the left sidebar.
+  - The separate page MUST include the flush `.page-head` (`Add Agent` / `Edit Agent` + `← Back to AI Agents` `.btn-white` button), a full-width (`width: 100%`) `.panel` using existing `.chat-search` inputs/selects and `.btn` / `.btn-primary` buttons without changing the existing Nifty theme, inline validation, and right-aligned footer actions (`Cancel` and `Save Agent`, with **`Delete Agent`** placed directly **between `Cancel` and `Save Agent`** in Edit mode `id > 0` only) returning cleanly to the List View.
+  - Small centered modal popups MUST NOT be used for primary entity Create/Edit forms.

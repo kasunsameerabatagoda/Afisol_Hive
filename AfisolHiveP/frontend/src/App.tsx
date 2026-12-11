@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import Swal from 'sweetalert2';
 import { apiFetch, createChatHubConnection } from './api/client';
+import AccessKeyFormView, { type AccessKeyFormValues } from './components/AccessKeyFormView';
+import AgentFormView, { type AgentFormValues } from './components/AgentFormView';
+import CliChatWindow from './components/CliChatWindow';
+import ConnectorApiFormView, { type ConnectorApiFormValues } from './components/ConnectorApiFormView';
+import ConnectorDataSourceFormView, { type ConnectorDataSourceFormValues } from './components/ConnectorDataSourceFormView';
+import ConnectorsView, { type ConnectorApiItem, type ConnectorDataSourceItem, type ConnectorsTab } from './components/ConnectorsView';
+import McpServerFormView, { type McpServerFormValues } from './components/McpServerFormView';
 import PermissionScopeView from './components/PermissionScopeView';
+import ToolFormView, { type ToolFormValues } from './components/ToolFormView';
+import ToolsMcpView, { type McpServerItem, type McpToolItem, type ToolsMcpTab } from './components/ToolsMcpView';
 import {
   AccessKeyStatusLabel,
   AgentProviderLabel,
@@ -26,11 +35,23 @@ function alertError(title: string, text: string) {
   return Swal.fire({ icon: 'error', title, text, confirmButtonColor: '#19356b' });
 }
 
+function extractErrorMessage(err: unknown): string {
+  const raw = (err as Error)?.message || 'Request failed.';
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; title?: string };
+    if (parsed?.error) return parsed.error;
+    if (parsed?.title) return parsed.title;
+  } catch {
+    // Plain-text error response
+  }
+  return raw;
+}
+
 interface UserItem { id: number; displayName: string; email: string; role: UserRole; isAgent: boolean; }
 interface ChatItem { id: number; type: ChatType; name: string; }
 interface AttachmentItem { id: number; fileName: string; contentType: string; sizeBytes: number; url: string; }
 interface ReactionSummary { emoji: string; count: number; userIds: number[]; userNames: string[]; }
-interface MessageItem { id: number; chatId: number; senderName: string; senderIsAgent: boolean; content: string; sequence: number; createdAt?: string; replyToMessageId?: number | null; replyToText?: string | null; forwardedFrom?: string | null; isStarred?: boolean; attachments?: AttachmentItem[] | null; reactions?: ReactionSummary[] | null; }
+interface MessageItem { id: number; chatId: number; senderId?: number; senderName: string; senderIsAgent: boolean; content: string; sequence: number; createdAt?: string; replyToMessageId?: number | null; replyToText?: string | null; forwardedFrom?: string | null; isStarred?: boolean; attachments?: AttachmentItem[] | null; reactions?: ReactionSummary[] | null; }
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '😮', '🙏'];
 const COMPOSER_EMOJIS = ['😀', '😂', '😍', '🥳', '👍', '❤️', '🙏', '🔥', '🎉', '😮', '😢', '👏', '🤝', '✅', '🚀', '💡'];
 interface TaskItem { id: number; title: string; status: TaskWorkflowStatus; priority: number; assigneeId?: number | null; startDay: number; durationDays: number; estimatedHours: number; }
@@ -75,7 +96,7 @@ async function openAuthAttachment(url: string, fileName: string, token: string) 
   setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
 }
 
-type ViewKey = 'tasks' | 'board' | 'gantt' | 'workload' | 'summary' | 'sales' | 'chat' | 'agents' | 'keys' | 'permissions' | 'report';
+type ViewKey = 'tasks' | 'board' | 'gantt' | 'workload' | 'summary' | 'sales' | 'chat' | 'agents' | 'agent-form' | 'keys' | 'key-form' | 'tools-mcp' | 'mcp-form' | 'tool-form' | 'connectors' | 'connector-api-form' | 'connector-ds-form' | 'permissions' | 'report';
 
 export default function App() {
   const [token, setToken] = useState('');
@@ -94,13 +115,28 @@ export default function App() {
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [accessKeys, setAccessKeys] = useState<AccessKeyItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
-  const [showAgentModal, setShowAgentModal] = useState(false);
-  const [agentForm, setAgentForm] = useState({ id: 0, name: '', agentType: AgentTypeLabel.SystemAgent as string, description: '', provider: AgentProviderLabel.AfisolAi as string, endpointUrl: '', isEnabled: true });
-  const [showKeyModal, setShowKeyModal] = useState(false);
-  const [keyForm, setKeyForm] = useState({ agentId: 0, keyName: '', secretKey: '', expiresAt: '2027-01-25' });
+  const [isSavingAgent, setIsSavingAgent] = useState(false);
+  const [agentForm, setAgentForm] = useState<AgentFormValues>({ id: 0, name: '', agentType: AgentTypeLabel.SystemAgent, ownerName: '', description: '', provider: AgentProviderLabel.AfisolAi, endpointUrl: '', isEnabled: true });
+  const [isSavingKey, setIsSavingKey] = useState(false);
+  const [keyForm, setKeyForm] = useState<AccessKeyFormValues>({ id: 0, agentId: 0, keyName: '', secretKey: '', expiresAt: '2027-01-25', status: AccessKeyStatusLabel.Active, tokenPreview: '', createdAt: '' });
+  const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
+  const [mcpTools, setMcpTools] = useState<McpToolItem[]>([]);
+  const [toolsMcpTab, setToolsMcpTab] = useState<ToolsMcpTab>('mcp');
+  const [isSavingMcp, setIsSavingMcp] = useState(false);
+  const [toolsMcpAccessDenied, setToolsMcpAccessDenied] = useState('');
+  const [mcpServerForm, setMcpServerForm] = useState<McpServerFormValues>({ id: 0, name: '', transport: 'Streamable HTTP', endpointOrCommand: '', accessKeyId: null, defaultModule: 'tasks', timeoutSeconds: 30, status: 'Disconnected', healthStatus: 'Not verified', lastSyncedAt: '', description: '', allowedAgentsCsv: 'BOB' });
+  const [mcpToolForm, setMcpToolForm] = useState<ToolFormValues>({ id: 0, serverId: null, toolName: '', sourceType: 'Custom Webhook Tool', sourceName: 'Custom Webhook Tool', moduleKey: 'tasks', requiredCapability: 'executeTools', approvalPolicy: 'Require User Confirmation in Chat', inputSchemaJson: '{\n  "type": "object",\n  "properties": {},\n  "required": []\n}', description: '', isSystemTool: false, enabled: true, assignedAgentsCsv: 'BOB' });
+  const [connectorApis, setConnectorApis] = useState<ConnectorApiItem[]>([]);
+  const [connectorDataSources, setConnectorDataSources] = useState<ConnectorDataSourceItem[]>([]);
+  const [connectorsTab, setConnectorsTab] = useState<ConnectorsTab>('api');
+  const [isSavingConnector, setIsSavingConnector] = useState(false);
+  const [connectorsAccessDenied, setConnectorsAccessDenied] = useState('');
+  const [connectorApiForm, setConnectorApiForm] = useState<ConnectorApiFormValues>({ id: 0, name: '', protocol: 'REST JSON', baseUrl: '', authType: 'None', accessKeyId: null, secret: '', hasSecret: false, accessMode: 'Read-Only GET', moduleKey: 'finance', allowedAgentsJson: '["BOB"]', timeoutSeconds: 30, headersJson: '{"Accept": "application/json"}', status: 'Healthy', healthStatus: 'Not verified', description: '' });
+  const [connectorDsForm, setConnectorDsForm] = useState<ConnectorDataSourceFormValues>({ id: 0, name: '', mode: 'DB-to-DB Sync', moduleKey: 'finance', status: 'Healthy', sourceEngine: 'PostgreSQL', sourceHost: '', sourcePort: 5432, sourceDatabase: '', sourceUsername: '', sourcePassword: '', hasSourcePassword: false, sslMode: 'Require', allowedAgentsJson: '["BOB"]', targetDestination: 'AFISOL Hive DB', targetEngine: 'SQL Server', targetHost: '', targetPort: 1433, targetDatabase: '', targetUsername: '', targetPassword: '', hasTargetPassword: false, syncMode: 'Incremental Watermark', schedule: 'Every 15 min', lastSyncStatus: 'Never synced', rowsSynced: 0, mappings: [{ sourceTable: '', watermarkColumn: 'id', targetTable: '', enabled: true }], recentLogs: [] });
   const [draft, setDraft] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [activeCtxMsgId, setActiveCtxMsgId] = useState<number | null>(null);
+  const [ctxMenuPos, setCtxMenuPos] = useState<{ left: number; openUp: boolean } | null>(null);
   const [replyDraft, setReplyDraft] = useState<{ id: number; text: string } | null>(null);
   const [forwardDraft, setForwardDraft] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<number | null>(null);
@@ -108,16 +144,37 @@ export default function App() {
   const [showCreateChat, setShowCreateChat] = useState(false);
   const [createChatTab, setCreateChatTab] = useState<'Employee' | 'AI Agent'>('Employee');
   const [selectedMembers, setSelectedMembers] = useState<number[]>([]);
-  const [loginEmail, setLoginEmail] = useState('Lasitha@hiveo.com');
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [typingByChat, setTypingByChat] = useState<Record<number, Record<number, string>>>({});
+  const [cliChatId, setCliChatId] = useState<number | null>(null);
+  const [cliMinimized, setCliMinimized] = useState(false);
+  const [cliSending, setCliSending] = useState(false);
+  const [cliStandaloneMessages, setCliStandaloneMessages] = useState<MessageItem[]>([]);
   const openedPsChatsRef = useRef<Set<number>>(new Set());
+  const cliLastSeqRef = useRef(0);
+  const hubRef = useRef<ReturnType<typeof createChatHubConnection> | null>(null);
+  const typingExpiryRefs = useRef<Record<string, number>>({});
+  const lastTypingSentRef = useRef<{ chatId: number; sentAt: number }>({ chatId: 0, sentAt: 0 });
+  const stopTypingTimerRef = useRef<number | null>(null);
 
   async function hydrateSession(authToken: string, user: UserItem, notify = false) {
+    await apiFetch('/api/auth/hub-cookie', authToken, { method: 'POST' });
     setToken(authToken);
     setCurrentUserId(user.id);
     setUserName(user.displayName);
     setUnreadByChat({});
+    setMessages([]);
+    setActiveChatId(0);
+    setDraft('');
+    setReplyDraft(null);
+    setForwardDraft(null);
+    setActiveCtxMsgId(null);
+    setTypingByChat({});
+    setCliChatId(null);
+    setCliStandaloneMessages([]);
+    openedPsChatsRef.current.clear();
     const roleLabel = USER_ROLE_LABELS[user.role as UserRole] || 'USER';
     const color = USER_ROLE_COLORS[user.role as UserRole] || '#1882ff';
     setUserRole(roleLabel);
@@ -126,23 +183,45 @@ export default function App() {
     setLoginError('');
     sessionStorage.setItem('hive_auth', JSON.stringify({ token: authToken, user }));
 
-    const [cList, tList, uList, aList, kList] = await Promise.all([
+    const [cList, tList, uList, aList, kList, sList, toolList, apiList, dsList] = await Promise.all([
       apiFetch<ChatItem[]>('/api/v2/chats', authToken),
       apiFetch<TaskItem[]>('/api/v2/tasks', authToken).catch(() => []),
       apiFetch<UserItem[]>('/api/users/search?q=', authToken),
       apiFetch<AgentItem[]>('/api/v2/agents', authToken),
       user.role === UserRole.Admin
         ? apiFetch<AccessKeyItem[]>('/api/v2/access-keys', authToken).catch(() => [])
-        : Promise.resolve([] as AccessKeyItem[])
+        : Promise.resolve([] as AccessKeyItem[]),
+      user.role === UserRole.Admin
+        ? apiFetch<McpServerItem[]>('/api/v2/tools-mcp/servers', authToken).catch(() => [])
+        : Promise.resolve([] as McpServerItem[]),
+      user.role === UserRole.Admin
+        ? apiFetch<McpToolItem[]>('/api/v2/tools-mcp/tools', authToken).catch(() => [])
+        : Promise.resolve([] as McpToolItem[]),
+      user.role === UserRole.Admin
+        ? apiFetch<ConnectorApiItem[]>('/api/v2/connectors/apis', authToken).catch(() => [])
+        : Promise.resolve([] as ConnectorApiItem[]),
+      user.role === UserRole.Admin
+        ? apiFetch<ConnectorDataSourceItem[]>('/api/v2/connectors/data-sources', authToken).catch(() => [])
+        : Promise.resolve([] as ConnectorDataSourceItem[])
     ]);
     setChats(cList);
     setTasks(tList);
     setUsers(uList);
     setAgents(aList);
     setAccessKeys(kList);
+    setMcpServers(sList);
+    setMcpTools(toolList);
+    setToolsMcpAccessDenied(user.role === UserRole.Admin ? '' : 'Admin role required to access Tools & MCP.');
+    setConnectorApis(apiList);
+    setConnectorDataSources(dsList);
+    setConnectorsAccessDenied(user.role === UserRole.Admin ? '' : 'Admin role required to access Connectors.');
     const paramChatId = Number(new URLSearchParams(window.location.search).get('chatId') || 0);
     if (paramChatId && cList.some(c => c.id === paramChatId)) setActiveChatId(paramChatId);
     else if (cList.length > 0) setActiveChatId(cList[0].id);
+    else {
+      setActiveChatId(0);
+      setMessages([]);
+    }
     if (notify) Toast.fire({ icon: 'success', title: `Signed in as ${user.displayName}` });
   }
 
@@ -184,10 +263,59 @@ export default function App() {
     apiFetch<UserItem[]>('/api/users/search?q=', token).then(setUsers).catch(() => {});
   }, [showLoginModal, token]);
 
+  function clearTypingUser(cid: number, uid: number) {
+    const key = `${cid}:${uid}`;
+    if (typingExpiryRefs.current[key]) {
+      window.clearTimeout(typingExpiryRefs.current[key]);
+      delete typingExpiryRefs.current[key];
+    }
+    setTypingByChat(prev => {
+      const chatMap = prev[cid];
+      if (!chatMap || !(uid in chatMap)) return prev;
+      const nextChatMap = { ...chatMap };
+      delete nextChatMap[uid];
+      return { ...prev, [cid]: nextChatMap };
+    });
+  }
+
+  function stopTyping(cid: number | null) {
+    if (stopTypingTimerRef.current) {
+      window.clearTimeout(stopTypingTimerRef.current);
+      stopTypingTimerRef.current = null;
+    }
+    if (cid && lastTypingSentRef.current.chatId === cid && lastTypingSentRef.current.sentAt > 0) {
+      lastTypingSentRef.current = { chatId: 0, sentAt: 0 };
+      hubRef.current?.invoke('SetTypingAsync', String(cid), false).catch(() => {});
+    }
+  }
+
+  function handleDraftChange(nextValue: string) {
+    setDraft(nextValue);
+    if (!activeChatId || !hubRef.current) return;
+    if (nextValue.trim().length > 0) {
+      const now = Date.now();
+      if (lastTypingSentRef.current.chatId !== activeChatId || now - lastTypingSentRef.current.sentAt >= 1500) {
+        lastTypingSentRef.current = { chatId: activeChatId, sentAt: now };
+        hubRef.current.invoke('SetTypingAsync', String(activeChatId), true).catch(() => {});
+      }
+      if (stopTypingTimerRef.current) window.clearTimeout(stopTypingTimerRef.current);
+      const targetCid = activeChatId;
+      stopTypingTimerRef.current = window.setTimeout(() => stopTyping(targetCid), 2500);
+    } else {
+      stopTyping(activeChatId);
+    }
+  }
+
   useEffect(() => {
     if (!token) return;
     const hub = createChatHubConnection(token);
+    hubRef.current = hub;
     const onIncoming = (msg: MessageItem) => {
+      if (msg.senderId) clearTypingUser(msg.chatId, msg.senderId);
+      else if (msg.senderName) {
+        const matched = users.find(u => u.displayName === msg.senderName);
+        if (matched) clearTypingUser(msg.chatId, matched.id);
+      }
       if (msg.chatId === activeChatId) {
         setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [...prev, msg]));
       } else {
@@ -209,17 +337,80 @@ export default function App() {
         setMessages(prev => prev.map(m => (m.id === payload.messageId ? { ...m, reactions: payload.reactions } : m)));
       }
     });
+    hub.on('UserTyping', (cidStr: string, uidStr: string, isTyping: boolean, displayName?: string) => {
+      const cid = Number(cidStr);
+      const uid = Number(uidStr);
+      if (!cid || !uid || uid === currentUserId) return;
+      if (!isTyping) {
+        clearTypingUser(cid, uid);
+        return;
+      }
+      const key = `${cid}:${uid}`;
+      if (typingExpiryRefs.current[key]) window.clearTimeout(typingExpiryRefs.current[key]);
+      const name = (displayName || '').trim() || users.find(u => u.id === uid)?.displayName || 'Someone';
+      setTypingByChat(prev => ({
+        ...prev,
+        [cid]: { ...(prev[cid] || {}), [uid]: name }
+      }));
+      typingExpiryRefs.current[key] = window.setTimeout(() => clearTypingUser(cid, uid), 3500);
+    });
     hub.start().then(() => {
       if (currentUserId) hub.invoke('JoinUserAsync', String(currentUserId)).catch(() => {});
       if (activeChatId) hub.invoke('JoinChatAsync', String(activeChatId)).catch(() => {});
     }).catch(() => {});
-    return () => { hub.stop().catch(() => {}); };
+    return () => {
+      stopTyping(activeChatId);
+      if (hubRef.current === hub) hubRef.current = null;
+      hub.stop().catch(() => {});
+    };
   }, [token, activeChatId, currentUserId]);
 
   useEffect(() => {
-    if (!token || !activeChatId) return;
-    apiFetch<MessageItem[]>(`/api/chats/${activeChatId}/messages`, token).then(setMessages).catch(() => {});
+    if (!token || !activeChatId) {
+      setMessages([]);
+      return;
+    }
+    apiFetch<MessageItem[]>(`/api/chats/${activeChatId}/messages`, token)
+      .then(setMessages)
+      .catch(() => setMessages([]));
   }, [token, activeChatId]);
+
+  useEffect(() => {
+    if (!token || !cliChatId || cliChatId === activeChatId) {
+      setCliStandaloneMessages([]);
+      cliLastSeqRef.current = 0;
+      return;
+    }
+    let cancelled = false;
+    apiFetch<MessageItem[]>(`/api/chats/${cliChatId}/messages`, token)
+      .then(list => {
+        if (cancelled) return;
+        setCliStandaloneMessages(list);
+        cliLastSeqRef.current = list.reduce((m, x) => (x.sequence > m ? x.sequence : m), 0);
+      })
+      .catch(() => {});
+
+    const timer = window.setInterval(() => {
+      apiFetch<MessageItem[]>(`/api/chats/${cliChatId}/messages?after=${cliLastSeqRef.current}`, token)
+        .then(fresh => {
+          if (cancelled || !fresh || fresh.length === 0) return;
+          setCliStandaloneMessages(prev => {
+            const next = [...prev];
+            for (const msg of fresh) {
+              if (!next.some(m => m.id === msg.id)) next.push(msg);
+              if (msg.sequence > cliLastSeqRef.current) cliLastSeqRef.current = msg.sequence;
+            }
+            return next;
+          });
+        })
+        .catch(() => {});
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [token, cliChatId, activeChatId]);
 
   async function sendMessage() {
     if (!token) {
@@ -255,6 +446,7 @@ export default function App() {
 
     const currentReplyId = replyDraft?.id ?? null;
     const currentForward = forwardDraft ?? null;
+    stopTyping(targetChatId);
     setDraft('');
     setReplyDraft(null);
     setForwardDraft(null);
@@ -280,10 +472,14 @@ export default function App() {
       const tList = await apiFetch<TaskItem[]>('/api/v2/tasks', token).catch(() => []);
       setTasks(tList);
       const targetChat = chats.find(c => c.id === targetChatId);
-      const isGemini = (targetChat?.name || '').toLowerCase().includes('gemini') || content.toLowerCase().includes('@gemini');
-      if (isGemini && userRole === 'ADMIN' && !openedPsChatsRef.current.has(targetChatId)) {
+      const isAgentConversation = (targetChat ? isAgentChat(targetChat) : false)
+        || replies.length > 0
+        || (targetChat?.name || '').toLowerCase().includes('gemini')
+        || content.toLowerCase().includes('@gemini');
+      const askedForCli = replies.some(r => r.content.includes('hivep chat '));
+      if ((isAgentConversation && !openedPsChatsRef.current.has(targetChatId)) || askedForCli) {
         openedPsChatsRef.current.add(targetChatId);
-        openPowerShellChat(targetChatId);
+        openPowerShellChat(targetChatId, askedForCli);
       }
     } catch (err) {
       alertError('Message Failed', (err as Error).message);
@@ -381,13 +577,58 @@ export default function App() {
     }
   }
 
-  async function openPowerShellChat(chatId: number) {
-    if (!token) return;
+  async function sendMessageFromCli(targetChatId: number, content: string) {
+    if (!token) throw new Error('Not signed in.');
+    setCliSending(true);
     try {
-      await apiFetch(`/api/v2/chats/${chatId}/open-powershell`, token, { method: 'POST' });
-      Toast.fire({ icon: 'success', title: 'Opened PowerShell chat window' });
-    } catch (err) {
-      alertError('Launch Failed', (err as Error).message);
+      const res = await apiFetch<{ message: MessageItem; agentReply?: MessageItem | null; agentReplies?: MessageItem[] }>(`/api/v2/chats/${targetChatId}/messages`, token, {
+        method: 'POST',
+        body: JSON.stringify({ content })
+      });
+      const incoming = [
+        res.message,
+        ...(res.agentReplies?.length ? res.agentReplies : (res.agentReply ? [res.agentReply] : []))
+      ].filter(Boolean) as MessageItem[];
+
+      const mergeUnique = (prev: MessageItem[]) => {
+        const next = [...prev];
+        for (const msg of incoming) {
+          if (!next.some(m => m.id === msg.id)) next.push(msg);
+        }
+        return next;
+      };
+
+      if (targetChatId === activeChatId) {
+        setMessages(mergeUnique);
+      } else {
+        setCliStandaloneMessages(prev => {
+          const merged = mergeUnique(prev);
+          cliLastSeqRef.current = merged.reduce((m, x) => (x.sequence > m ? x.sequence : m), cliLastSeqRef.current);
+          return merged;
+        });
+      }
+      apiFetch<TaskItem[]>('/api/v2/tasks', token).then(setTasks).catch(() => {});
+    } finally {
+      setCliSending(false);
+    }
+  }
+
+  async function openPowerShellChat(chatId: number, showErrors = false) {
+    if (!token) return;
+    const isLocalBrowser = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalBrowser) {
+      try {
+        await apiFetch(`/api/v2/chats/${chatId}/open-powershell`, token, { method: 'POST' });
+        Toast.fire({ icon: 'success', title: 'Opened CLI chat window' });
+        return;
+      } catch {
+        // Fall back to the in-browser CLI terminal if the native host window could not be opened.
+      }
+    }
+    setCliChatId(chatId);
+    setCliMinimized(false);
+    if (showErrors) {
+      Toast.fire({ icon: 'success', title: 'Opened CLI chat window' });
     }
   }
 
@@ -417,16 +658,20 @@ export default function App() {
       Swal.fire({ icon: 'warning', title: 'Select Participants', text: 'Please select at least 1 participant to start a chat.', confirmButtonColor: '#19356b' });
       return;
     }
-    const names = users.filter(u => selectedMembers.includes(u.id)).map(u => u.displayName).join(', ');
-    const created = await apiFetch<ChatItem>('/api/v2/chats', token, {
-      method: 'POST',
-      body: JSON.stringify({ type: selectedMembers.length > 1 ? 1 : 0, name: names, memberIds: selectedMembers })
-    });
-    setChats(prev => (prev.some(c => c.id === created.id) ? prev : [created, ...prev]));
-    setActiveChatId(created.id);
-    setSelectedMembers([]);
-    setShowCreateChat(false);
-    Toast.fire({ icon: 'success', title: `Chat "${names}" started` });
+    try {
+      const names = users.filter(u => selectedMembers.includes(u.id)).map(u => u.displayName).join(', ');
+      const created = await apiFetch<ChatItem>('/api/v2/chats', token, {
+        method: 'POST',
+        body: JSON.stringify({ type: selectedMembers.length > 1 ? 1 : 0, name: names, memberIds: selectedMembers })
+      });
+      setChats(prev => (prev.some(c => c.id === created.id) ? prev : [created, ...prev]));
+      setActiveChatId(created.id);
+      setSelectedMembers([]);
+      setShowCreateChat(false);
+      Toast.fire({ icon: 'success', title: `Chat "${names}" started` });
+    } catch (err) {
+      alertError('Create Chat Failed', (err as Error).message);
+    }
   }
 
   async function clearChatMessages(chatId: number, chatName: string) {
@@ -497,25 +742,50 @@ export default function App() {
     Toast.fire({ icon: 'info', title: `Shifted "${updated.title}" to Dec ${nextStart}` });
   }
 
-  async function saveAgentForm() {
-    if (!token || !agentForm.name.trim()) return;
+  async function saveAgentForm(values: AgentFormValues) {
+    if (!token || !values.name.trim()) return;
+    setIsSavingAgent(true);
     try {
-      const payload = { ...agentForm, ownerName: userName };
-      if (agentForm.id) {
-        await apiFetch(`/api/v2/agents/${agentForm.id}`, token, { method: 'PATCH', body: JSON.stringify(payload) });
-        Toast.fire({ icon: 'success', title: `Updated "${agentForm.name}"` });
+      const payload = {
+        name: values.name.trim(),
+        agentType: values.agentType,
+        ownerName: values.ownerName.trim() || userName,
+        description: values.description.trim(),
+        provider: values.provider.trim() || AgentProviderLabel.AfisolAi,
+        endpointUrl: values.endpointUrl.trim(),
+        isEnabled: values.isEnabled
+      };
+      if (values.id) {
+        await apiFetch(`/api/v2/agents/${values.id}`, token, { method: 'PATCH', body: JSON.stringify(payload) });
+        Toast.fire({ icon: 'success', title: `Updated "${payload.name}"` });
       } else {
         await apiFetch('/api/v2/agents', token, { method: 'POST', body: JSON.stringify(payload) });
-        Toast.fire({ icon: 'success', title: `Registered "${agentForm.name}"` });
+        Toast.fire({ icon: 'success', title: `Registered "${payload.name}"` });
       }
-      setShowAgentModal(false);
       setAgents(await apiFetch<AgentItem[]>('/api/v2/agents', token));
+      setView('agents');
     } catch (err) {
-      alertError('Save Failed', (err as Error).message);
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingAgent(false);
     }
   }
 
-  async function deleteAgent(a: AgentItem) {
+  function openEditAgent(a: AgentItem) {
+    setAgentForm({
+      id: a.id,
+      name: a.name,
+      agentType: a.agentType,
+      ownerName: a.ownerName || userName,
+      description: a.description,
+      provider: a.provider,
+      endpointUrl: a.endpointUrl,
+      isEnabled: a.isEnabled
+    });
+    setView('agent-form');
+  }
+
+  async function deleteAgent(a: { id: number; name: string }) {
     const res = await Swal.fire({
       icon: 'warning',
       title: 'Delete Agent?',
@@ -525,48 +795,737 @@ export default function App() {
       confirmButtonText: 'Delete Agent'
     });
     if (!res.isConfirmed || !token) return;
-    await apiFetch(`/api/v2/agents/${a.id}`, token, { method: 'DELETE' });
-    setAgents(await apiFetch<AgentItem[]>('/api/v2/agents', token));
-    Toast.fire({ icon: 'success', title: `Deleted "${a.name}"` });
+    setIsSavingAgent(true);
+    try {
+      await apiFetch(`/api/v2/agents/${a.id}`, token, { method: 'DELETE' });
+      setAgents(await apiFetch<AgentItem[]>('/api/v2/agents', token));
+      setView('agents');
+      Toast.fire({ icon: 'success', title: `Deleted "${a.name}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingAgent(false);
+    }
   }
 
-  async function generateAccessKey() {
-    if (!token || !keyForm.keyName.trim()) {
-      Swal.fire({ icon: 'warning', title: 'Key Name Required', text: 'Please enter a Key Name.', confirmButtonColor: '#19356b' });
+  function openAddAccessKey() {
+    setKeyForm({
+      id: 0,
+      agentId: agents[0]?.id || 0,
+      keyName: '',
+      secretKey: '',
+      expiresAt: '2027-01-25',
+      status: AccessKeyStatusLabel.Active,
+      tokenPreview: '',
+      createdAt: ''
+    });
+    setView('key-form');
+  }
+
+  function openEditAccessKey(k: AccessKeyItem) {
+    setKeyForm({
+      id: k.id,
+      agentId: k.agentId || agents[0]?.id || 0,
+      keyName: k.keyName,
+      secretKey: '',
+      expiresAt: k.expiresAt,
+      status: k.status || AccessKeyStatusLabel.Active,
+      tokenPreview: k.tokenPreview,
+      createdAt: k.createdAt
+    });
+    setView('key-form');
+  }
+
+  async function saveAccessKeyForm(values: AccessKeyFormValues) {
+    if (!token || !values.keyName.trim()) return;
+    const agentId = values.agentId || agents[0]?.id;
+    if (!agentId) {
+      alertError('Agent Required', 'Please register an AI Agent before adding a credential or secret.');
       return;
     }
-    const agentId = keyForm.agentId || agents[0]?.id;
-    if (!agentId) return;
-    await apiFetch('/api/v2/access-keys', token, {
-      method: 'POST',
-      body: JSON.stringify({ agentId, keyName: keyForm.keyName, secretKey: keyForm.secretKey || null, expiresAt: keyForm.expiresAt })
-    });
-    setShowKeyModal(false);
-    setKeyForm({ agentId: 0, keyName: '', secretKey: '', expiresAt: '2027-01-25' });
-    setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
-    Toast.fire({ icon: 'success', title: `Generated "${keyForm.keyName}"` });
+    setIsSavingKey(true);
+    try {
+      if (values.id > 0) {
+        await apiFetch(`/api/v2/access-keys/${values.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            agentId,
+            keyName: values.keyName.trim(),
+            expiresAt: values.expiresAt,
+            status: values.status || AccessKeyStatusLabel.Active,
+            secretKey: values.secretKey.trim() || null
+          })
+        });
+        Toast.fire({ icon: 'success', title: `Updated "${values.keyName.trim()}"` });
+      } else {
+        await apiFetch('/api/v2/access-keys', token, {
+          method: 'POST',
+          body: JSON.stringify({
+            agentId,
+            keyName: values.keyName.trim(),
+            secretKey: values.secretKey.trim() || null,
+            expiresAt: values.expiresAt
+          })
+        });
+        Toast.fire({ icon: 'success', title: `Generated "${values.keyName.trim()}"` });
+      }
+      setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
+      setView('keys');
+    } catch (err) {
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingKey(false);
+    }
   }
 
-  async function revokeAccessKey(k: AccessKeyItem) {
-    if (!token) return;
-    await apiFetch(`/api/v2/access-keys/${k.id}/revoke`, token, { method: 'POST' });
-    setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
-    Toast.fire({ icon: 'info', title: `Revoked "${k.keyName}"` });
-  }
-
-  async function deleteAccessKey(k: AccessKeyItem) {
+  async function revokeAccessKey(k: { id: number; keyName: string }) {
     const res = await Swal.fire({
       icon: 'warning',
-      title: 'Delete Access Key?',
+      title: 'Revoke Credential?',
+      text: `Revoke "${k.keyName}"?`,
+      showCancelButton: true,
+      confirmButtonColor: '#19356b',
+      confirmButtonText: 'Revoke'
+    });
+    if (!res.isConfirmed || !token) return;
+    setIsSavingKey(true);
+    try {
+      await apiFetch(`/api/v2/access-keys/${k.id}/revoke`, token, { method: 'POST' });
+      setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
+      setView('keys');
+      Toast.fire({ icon: 'info', title: `Revoked "${k.keyName}"` });
+    } catch (err) {
+      alertError('Revoke Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingKey(false);
+    }
+  }
+
+  async function deleteAccessKey(k: { id: number; keyName: string }) {
+    const res = await Swal.fire({
+      icon: 'warning',
+      title: 'Delete Credential?',
       text: `Delete "${k.keyName}"?`,
       showCancelButton: true,
       confirmButtonColor: '#dc2626',
       confirmButtonText: 'Delete'
     });
     if (!res.isConfirmed || !token) return;
-    await apiFetch(`/api/v2/access-keys/${k.id}`, token, { method: 'DELETE' });
-    setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
-    Toast.fire({ icon: 'success', title: `Deleted "${k.keyName}"` });
+    setIsSavingKey(true);
+    try {
+      await apiFetch(`/api/v2/access-keys/${k.id}`, token, { method: 'DELETE' });
+      setAccessKeys(await apiFetch<AccessKeyItem[]>('/api/v2/access-keys', token));
+      setView('keys');
+      Toast.fire({ icon: 'success', title: `Deleted "${k.keyName}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingKey(false);
+    }
+  }
+
+  async function loadToolsMcpData(authToken = token) {
+    if (!authToken) return;
+    try {
+      const [sList, toolList] = await Promise.all([
+        apiFetch<McpServerItem[]>('/api/v2/tools-mcp/servers', authToken),
+        apiFetch<McpToolItem[]>('/api/v2/tools-mcp/tools', authToken)
+      ]);
+      setMcpServers(sList);
+      setMcpTools(toolList);
+      setToolsMcpAccessDenied('');
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      if (msg.toLowerCase().includes('admin')) {
+        setToolsMcpAccessDenied(msg);
+      } else {
+        alertError('Load Failed', msg);
+      }
+    }
+  }
+
+  function openAddMcpServer() {
+    setMcpServerForm({
+      id: 0,
+      name: '',
+      transport: 'Streamable HTTP',
+      endpointOrCommand: '',
+      accessKeyId: null,
+      defaultModule: 'tasks',
+      timeoutSeconds: 30,
+      status: 'Disconnected',
+      healthStatus: 'Not verified',
+      lastSyncedAt: '',
+      description: '',
+      allowedAgentsCsv: agents[0]?.name || 'BOB'
+    });
+    setView('mcp-form');
+  }
+
+  function openEditMcpServer(s: McpServerItem) {
+    setMcpServerForm({
+      id: s.id,
+      name: s.name,
+      transport: s.transport,
+      endpointOrCommand: s.endpointOrCommand,
+      accessKeyId: s.accessKeyId ?? null,
+      defaultModule: s.defaultModule,
+      timeoutSeconds: s.timeoutSeconds,
+      status: s.status,
+      healthStatus: s.healthStatus,
+      lastSyncedAt: s.lastSyncedAt,
+      description: s.description,
+      allowedAgentsCsv: s.allowedAgentsCsv
+    });
+    setView('mcp-form');
+  }
+
+  async function saveMcpServerForm(values: McpServerFormValues) {
+    if (!token) return;
+    setIsSavingMcp(true);
+    try {
+      const payload = {
+        name: values.name,
+        transport: values.transport,
+        endpointOrCommand: values.endpointOrCommand,
+        accessKeyId: values.accessKeyId,
+        defaultModule: values.defaultModule,
+        timeoutSeconds: values.timeoutSeconds,
+        status: values.status,
+        description: values.description,
+        allowedAgentsCsv: values.allowedAgentsCsv
+      };
+      if (values.id > 0) {
+        await apiFetch(`/api/v2/tools-mcp/servers/${values.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Updated MCP Server "${values.name}"` });
+      } else {
+        await apiFetch('/api/v2/tools-mcp/servers', token, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Registered MCP Server "${values.name}"` });
+      }
+      await loadToolsMcpData(token);
+      setToolsMcpTab('mcp');
+      setView('tools-mcp');
+    } catch (err) {
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  async function testAndSyncMcpServer(values: McpServerFormValues) {
+    if (!token || values.id <= 0) return;
+    setIsSavingMcp(true);
+    try {
+      const res = await apiFetch<{
+        serverId: number;
+        status: string;
+        healthStatus: string;
+        lastSyncedAt: string;
+        message: string;
+      }>(`/api/v2/tools-mcp/servers/${values.id}/test-sync`, token, { method: 'POST' });
+      setMcpServerForm(prev => ({
+        ...prev,
+        status: res.status,
+        healthStatus: res.healthStatus,
+        lastSyncedAt: res.lastSyncedAt
+      }));
+      await loadToolsMcpData(token);
+      Toast.fire({
+        icon: res.status === 'Connected' ? 'success' : 'warning',
+        title: res.message || res.healthStatus
+      });
+    } catch (err) {
+      alertError('Test & Sync Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  async function deleteMcpServer(values: McpServerFormValues) {
+    const res = await Swal.fire({
+      icon: 'warning',
+      title: 'Delete MCP Server?',
+      text: `Delete "${values.name}" and its discovered MCP tools?`,
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Delete Server'
+    });
+    if (!res.isConfirmed || !token || values.id <= 0) return;
+    setIsSavingMcp(true);
+    try {
+      await apiFetch(`/api/v2/tools-mcp/servers/${values.id}`, token, { method: 'DELETE' });
+      await loadToolsMcpData(token);
+      setToolsMcpTab('mcp');
+      setView('tools-mcp');
+      Toast.fire({ icon: 'success', title: `Deleted "${values.name}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  async function toggleDiscoveredToolEnabled(tool: McpToolItem, enabled: boolean) {
+    if (!token) return;
+    setIsSavingMcp(true);
+    try {
+      await apiFetch(`/api/v2/tools-mcp/tools/${tool.id}`, token, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          serverId: tool.serverId ?? null,
+          toolName: tool.toolName,
+          sourceType: tool.sourceType,
+          sourceName: tool.sourceName,
+          moduleKey: tool.moduleKey,
+          requiredCapability: tool.requiredCapability,
+          approvalPolicy: tool.approvalPolicy,
+          inputSchemaJson: tool.inputSchemaJson,
+          description: tool.description,
+          enabled
+        })
+      });
+      await loadToolsMcpData(token);
+      Toast.fire({ icon: 'success', title: `${tool.toolName} ${enabled ? 'enabled' : 'disabled'}` });
+    } catch (err) {
+      alertError('Update Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  function openAddTool() {
+    setMcpToolForm({
+      id: 0,
+      serverId: null,
+      toolName: '',
+      sourceType: 'Custom Webhook Tool',
+      sourceName: 'Custom Webhook Tool',
+      moduleKey: 'tasks',
+      requiredCapability: 'executeTools',
+      approvalPolicy: 'Require User Confirmation in Chat',
+      inputSchemaJson: '{\n  "type": "object",\n  "properties": {},\n  "required": []\n}',
+      description: '',
+      isSystemTool: false,
+      enabled: true,
+      assignedAgentsCsv: agents[0]?.name || 'BOB'
+    });
+    setView('tool-form');
+  }
+
+  function openEditTool(t: McpToolItem) {
+    setMcpToolForm({
+      id: t.id,
+      serverId: t.serverId ?? null,
+      toolName: t.toolName,
+      sourceType: t.sourceType,
+      sourceName: t.sourceName,
+      moduleKey: t.moduleKey,
+      requiredCapability: t.requiredCapability,
+      approvalPolicy: t.approvalPolicy,
+      inputSchemaJson: t.inputSchemaJson,
+      description: t.description,
+      isSystemTool: t.isSystemTool,
+      enabled: t.enabled,
+      assignedAgentsCsv: t.assignedAgentsCsv
+    });
+    setView('tool-form');
+  }
+
+  async function saveToolForm(values: ToolFormValues, agentIds: number[]) {
+    if (!token) return;
+    setIsSavingMcp(true);
+    try {
+      const payload = {
+        serverId: values.serverId,
+        toolName: values.toolName,
+        sourceType: values.sourceType,
+        sourceName: values.sourceName,
+        moduleKey: values.moduleKey,
+        requiredCapability: values.requiredCapability,
+        approvalPolicy: values.approvalPolicy,
+        inputSchemaJson: values.inputSchemaJson,
+        description: values.description,
+        enabled: values.enabled,
+        agentIds
+      };
+      if (values.id > 0) {
+        await apiFetch(`/api/v2/tools-mcp/tools/${values.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Saved tool "${values.toolName}"` });
+      } else {
+        await apiFetch('/api/v2/tools-mcp/tools', token, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Registered tool "${values.toolName}"` });
+      }
+      await loadToolsMcpData(token);
+      setToolsMcpTab('tools');
+      setView('tools-mcp');
+    } catch (err) {
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  async function deleteTool(values: ToolFormValues) {
+    const res = await Swal.fire({
+      icon: 'warning',
+      title: 'Delete Tool?',
+      text: `Delete custom tool "${values.toolName}"?`,
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Delete Tool'
+    });
+    if (!res.isConfirmed || !token || values.id <= 0) return;
+    setIsSavingMcp(true);
+    try {
+      await apiFetch(`/api/v2/tools-mcp/tools/${values.id}`, token, { method: 'DELETE' });
+      await loadToolsMcpData(token);
+      setToolsMcpTab('tools');
+      setView('tools-mcp');
+      Toast.fire({ icon: 'success', title: `Deleted "${values.toolName}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingMcp(false);
+    }
+  }
+
+  async function loadConnectorsData(authToken = token) {
+    if (!authToken) return;
+    try {
+      const [apiList, dsList] = await Promise.all([
+        apiFetch<ConnectorApiItem[]>('/api/v2/connectors/apis', authToken),
+        apiFetch<ConnectorDataSourceItem[]>('/api/v2/connectors/data-sources', authToken)
+      ]);
+      setConnectorApis(apiList);
+      setConnectorDataSources(dsList);
+      setConnectorsAccessDenied('');
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      if (msg.toLowerCase().includes('admin')) {
+        setConnectorsAccessDenied(msg);
+      } else {
+        alertError('Load Failed', msg);
+      }
+    }
+  }
+
+  function openAddConnectorApi() {
+    setConnectorApiForm({
+      id: 0,
+      name: '',
+      protocol: 'REST JSON',
+      baseUrl: '',
+      authType: 'None',
+      accessKeyId: null,
+      secret: '',
+      hasSecret: false,
+      accessMode: 'Read-Only GET',
+      moduleKey: 'finance',
+      allowedAgentsJson: JSON.stringify(agents[0]?.name ? [agents[0].name] : ['BOB']),
+      timeoutSeconds: 30,
+      headersJson: '{"Accept": "application/json"}',
+      status: 'Healthy',
+      healthStatus: 'Not verified',
+      description: ''
+    });
+    setView('connector-api-form');
+  }
+
+  function openEditConnectorApi(a: ConnectorApiItem) {
+    setConnectorApiForm({
+      id: a.id,
+      name: a.name,
+      protocol: a.protocol,
+      baseUrl: a.baseUrl,
+      authType: a.authType,
+      accessKeyId: a.accessKeyId ?? null,
+      secret: '',
+      hasSecret: a.hasSecret,
+      accessMode: a.accessMode,
+      moduleKey: a.moduleKey,
+      allowedAgentsJson: a.allowedAgentsJson,
+      timeoutSeconds: a.timeoutSeconds,
+      headersJson: a.headersJson,
+      status: a.status,
+      healthStatus: a.healthStatus,
+      description: a.description
+    });
+    setView('connector-api-form');
+  }
+
+  async function saveConnectorApiForm(values: ConnectorApiFormValues) {
+    if (!token) return;
+    setIsSavingConnector(true);
+    try {
+      const payload = {
+        name: values.name,
+        protocol: values.protocol,
+        baseUrl: values.baseUrl,
+        authType: values.authType,
+        accessKeyId: values.accessKeyId,
+        secret: values.secret || null,
+        accessMode: values.accessMode,
+        moduleKey: values.moduleKey,
+        allowedAgentsJson: values.allowedAgentsJson,
+        timeoutSeconds: values.timeoutSeconds,
+        headersJson: values.headersJson,
+        status: values.status,
+        description: values.description
+      };
+      if (values.id > 0) {
+        await apiFetch(`/api/v2/connectors/apis/${values.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Updated External API "${values.name}"` });
+      } else {
+        await apiFetch('/api/v2/connectors/apis', token, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Added External API "${values.name}"` });
+      }
+      await loadConnectorsData(token);
+      setConnectorsTab('api');
+      setView('connectors');
+    } catch (err) {
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  async function testConnectorApi(values: ConnectorApiFormValues) {
+    if (!token || values.id <= 0) return;
+    setIsSavingConnector(true);
+    try {
+      const res = await apiFetch<{ connectorId: number; status: string; message: string }>(
+        `/api/v2/connectors/apis/${values.id}/test`,
+        token,
+        { method: 'POST' }
+      );
+      setConnectorApiForm(prev => ({ ...prev, status: res.status, healthStatus: res.message }));
+      await loadConnectorsData(token);
+      Toast.fire({ icon: res.status === 'Healthy' ? 'success' : 'warning', title: res.message });
+    } catch (err) {
+      alertError('Connection Test Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  async function deleteConnectorApi(values: ConnectorApiFormValues) {
+    const res = await Swal.fire({
+      icon: 'warning',
+      title: 'Delete External API?',
+      text: `Delete "${values.name}" permanently?`,
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Delete Connector'
+    });
+    if (!res.isConfirmed || !token || values.id <= 0) return;
+    setIsSavingConnector(true);
+    try {
+      await apiFetch(`/api/v2/connectors/apis/${values.id}`, token, { method: 'DELETE' });
+      await loadConnectorsData(token);
+      setConnectorsTab('api');
+      setView('connectors');
+      Toast.fire({ icon: 'success', title: `Deleted "${values.name}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  function openAddConnectorDs() {
+    setConnectorDsForm({
+      id: 0,
+      name: '',
+      mode: 'DB-to-DB Sync',
+      moduleKey: 'finance',
+      status: 'Healthy',
+      sourceEngine: 'PostgreSQL',
+      sourceHost: '',
+      sourcePort: 5432,
+      sourceDatabase: '',
+      sourceUsername: '',
+      sourcePassword: '',
+      hasSourcePassword: false,
+      sslMode: 'Require',
+      allowedAgentsJson: JSON.stringify(agents[0]?.name ? [agents[0].name] : ['BOB']),
+      targetDestination: 'AFISOL Hive DB',
+      targetEngine: 'SQL Server',
+      targetHost: '',
+      targetPort: 1433,
+      targetDatabase: '',
+      targetUsername: '',
+      targetPassword: '',
+      hasTargetPassword: false,
+      syncMode: 'Incremental Watermark',
+      schedule: 'Every 15 min',
+      lastSyncStatus: 'Never synced',
+      rowsSynced: 0,
+      mappings: [{ sourceTable: '', watermarkColumn: 'id', targetTable: '', enabled: true }],
+      recentLogs: []
+    });
+    setView('connector-ds-form');
+  }
+
+  function openEditConnectorDs(d: ConnectorDataSourceItem) {
+    setConnectorDsForm({
+      id: d.id,
+      name: d.name,
+      mode: d.mode,
+      moduleKey: d.moduleKey,
+      status: d.status,
+      sourceEngine: d.sourceEngine,
+      sourceHost: d.sourceHost,
+      sourcePort: d.sourcePort,
+      sourceDatabase: d.sourceDatabase,
+      sourceUsername: d.sourceUsername,
+      sourcePassword: '',
+      hasSourcePassword: d.hasSourcePassword,
+      sslMode: d.sslMode,
+      allowedAgentsJson: d.allowedAgentsJson,
+      targetDestination: d.targetDestination,
+      targetEngine: d.targetEngine,
+      targetHost: d.targetHost,
+      targetPort: d.targetPort,
+      targetDatabase: d.targetDatabase,
+      targetUsername: d.targetUsername,
+      targetPassword: '',
+      hasTargetPassword: d.hasTargetPassword,
+      syncMode: d.syncMode,
+      schedule: d.schedule,
+      lastSyncStatus: d.lastSyncStatus,
+      rowsSynced: d.rowsSynced,
+      mappings: d.mappings || [],
+      recentLogs: d.recentLogs || []
+    });
+    setView('connector-ds-form');
+  }
+
+  async function saveConnectorDsForm(values: ConnectorDataSourceFormValues) {
+    if (!token) return;
+    setIsSavingConnector(true);
+    try {
+      const payload = {
+        name: values.name,
+        mode: values.mode,
+        moduleKey: values.moduleKey,
+        status: values.status,
+        sourceEngine: values.sourceEngine,
+        sourceHost: values.sourceHost,
+        sourcePort: values.sourcePort,
+        sourceDatabase: values.sourceDatabase,
+        sourceUsername: values.sourceUsername,
+        sourcePassword: values.sourcePassword || null,
+        sslMode: values.sslMode,
+        allowedAgentsJson: values.allowedAgentsJson,
+        targetDestination: values.targetDestination,
+        targetEngine: values.targetEngine,
+        targetHost: values.targetHost,
+        targetPort: values.targetPort,
+        targetDatabase: values.targetDatabase,
+        targetUsername: values.targetUsername,
+        targetPassword: values.targetPassword || null,
+        syncMode: values.syncMode,
+        schedule: values.schedule,
+        mappings: values.mappings
+      };
+      if (values.id > 0) {
+        await apiFetch(`/api/v2/connectors/data-sources/${values.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Updated Data Source "${values.name}"` });
+      } else {
+        await apiFetch('/api/v2/connectors/data-sources', token, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        Toast.fire({ icon: 'success', title: `Registered Data Source "${values.name}"` });
+      }
+      await loadConnectorsData(token);
+      setConnectorsTab('ds');
+      setView('connectors');
+    } catch (err) {
+      alertError('Save Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  async function testConnectorDs(values: ConnectorDataSourceFormValues) {
+    if (!token || values.id <= 0) return;
+    setIsSavingConnector(true);
+    try {
+      const res = await apiFetch<{ connectorId: number; status: string; message: string }>(
+        `/api/v2/connectors/data-sources/${values.id}/test`,
+        token,
+        { method: 'POST' }
+      );
+      Toast.fire({ icon: res.status === 'Healthy' ? 'success' : 'warning', title: res.message });
+    } catch (err) {
+      alertError('Connection Test Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  async function runConnectorDsSync(values: ConnectorDataSourceFormValues) {
+    if (!token || values.id <= 0) return;
+    setIsSavingConnector(true);
+    try {
+      const res = await apiFetch<{ connectorId: number; status: string; message: string }>(
+        `/api/v2/connectors/data-sources/${values.id}/sync`,
+        token,
+        { method: 'POST' }
+      );
+      await loadConnectorsData(token);
+      Toast.fire({ icon: res.status === 'Healthy' ? 'success' : 'warning', title: res.message });
+    } catch (err) {
+      alertError('Sync Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
+  }
+
+  async function deleteConnectorDs(values: ConnectorDataSourceFormValues) {
+    const res = await Swal.fire({
+      icon: 'warning',
+      title: 'Delete Data Source?',
+      text: `Delete "${values.name}" permanently?`,
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Delete Data Source'
+    });
+    if (!res.isConfirmed || !token || values.id <= 0) return;
+    setIsSavingConnector(true);
+    try {
+      await apiFetch(`/api/v2/connectors/data-sources/${values.id}`, token, { method: 'DELETE' });
+      await loadConnectorsData(token);
+      setConnectorsTab('ds');
+      setView('connectors');
+      Toast.fire({ icon: 'success', title: `Deleted "${values.name}"` });
+    } catch (err) {
+      alertError('Delete Failed', extractErrorMessage(err));
+    } finally {
+      setIsSavingConnector(false);
+    }
   }
 
   async function optimizeWorkload() {
@@ -577,10 +1536,21 @@ export default function App() {
   }
 
   const activeChat = chats.find(c => c.id === activeChatId);
-  const isAgentChat = (c: ChatItem) =>
-    c.name.includes('BOB') ||
-    c.name.includes('Agent') ||
-    users.some(u => u.isAgent && c.name.toLowerCase().includes(u.displayName.toLowerCase()));
+  const isAgentChat = (c: ChatItem) => {
+    const trimmed = c.name.trim();
+    if (!trimmed) return false;
+    if (c.type === 0 && users.some(u => !u.isAgent && u.displayName.trim().toLowerCase() === trimmed.toLowerCase())) {
+      return false;
+    }
+    if (trimmed.includes('(AI Agent)') || /\bBOB\b/i.test(trimmed) || /\bAgent\b/i.test(trimmed)) {
+      return true;
+    }
+    return users.some(u => {
+      if (!u.isAgent || !u.displayName.trim()) return false;
+      const escaped = u.displayName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'i').test(trimmed);
+    });
+  };
   const chatSubtitle = (c?: ChatItem) => {
     if (!c) return 'Select an employee or AI agent';
     if (isAgentChat(c)) return 'AI Agent Conversation';
@@ -639,8 +1609,26 @@ export default function App() {
           </div>
           <div className="sub-menu">
             <div className={`sub-item ${view === 'chat' ? 'active' : ''}`} onClick={() => setView('chat')}>Chat</div>
-            <div className={`sub-item ${view === 'agents' ? 'active' : ''}`} onClick={() => setView('agents')}>AI Agent</div>
-            <div className={`sub-item ${view === 'keys' ? 'active' : ''}`} onClick={() => setView('keys')}>Access Keys</div>
+            <div className={`sub-item ${view === 'agents' || view === 'agent-form' ? 'active' : ''}`} onClick={() => setView('agents')}>AI Agent</div>
+            <div className={`sub-item ${view === 'keys' || view === 'key-form' ? 'active' : ''}`} onClick={() => setView('keys')}>Credentials &amp; Secrets</div>
+            <div
+              className={`sub-item ${view === 'tools-mcp' || view === 'mcp-form' || view === 'tool-form' ? 'active' : ''}`}
+              onClick={() => {
+                setView('tools-mcp');
+                if (token) void loadToolsMcpData(token);
+              }}
+            >
+              Tools &amp; MCP
+            </div>
+            <div
+              className={`sub-item ${view === 'connectors' || view === 'connector-api-form' || view === 'connector-ds-form' ? 'active' : ''}`}
+              onClick={() => {
+                setView('connectors');
+                if (token) void loadConnectorsData(token);
+              }}
+            >
+              Connectors
+            </div>
             <div className={`sub-item ${view === 'permissions' ? 'active' : ''}`} onClick={() => setView('permissions')}>Permission &amp; Scope</div>
             <div className={`sub-item ${view === 'report' ? 'active' : ''}`} onClick={() => setView('report')}>Chat Report View</div>
           </div>
@@ -703,6 +1691,9 @@ export default function App() {
                     </div>
                     {activeChat && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button className="nifty-icon-btn" title="Open in CLI Window" onClick={() => openPowerShellChat(activeChat.id, true)}>
+                          <svg className="icon" style={{ width: 15, height: 15 }} viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                        </button>
                         <button className="nifty-icon-btn" title="Clear Chat" onClick={() => clearChatMessages(activeChat.id, activeChat.name)}>
                           <svg className="icon" style={{ width: 15, height: 15 }} viewBox="0 0 24 24"><path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1L13.1 3.8c.6-.6 1.5-.6 2.1 0l5 5c.6.6.6 1.5 0 2.1L11 20"/><path d="M6 11l7 7"/></svg>
                         </button>
@@ -770,10 +1761,48 @@ export default function App() {
                               </div>
                             )}
                             <div className="bubble-actions" onClick={e => e.stopPropagation()}>
-                              <button className="bubble-dots-btn" title="Message options" onClick={() => setActiveCtxMsgId(isMenuOpen ? null : m.id)}>⋮</button>
+                              <button
+                                className="bubble-dots-btn"
+                                title="Message options"
+                                onClick={e => {
+                                  if (isMenuOpen) {
+                                    setActiveCtxMsgId(null);
+                                    setCtxMenuPos(null);
+                                    return;
+                                  }
+                                  const btnRect = e.currentTarget.getBoundingClientRect();
+                                  const bubbleEl = e.currentTarget.closest('.bubble') as HTMLElement | null;
+                                  const threadEl = e.currentTarget.closest('.chat-thread') as HTMLElement | null;
+                                  if (bubbleEl && threadEl) {
+                                    const bubbleRect = bubbleEl.getBoundingClientRect();
+                                    const threadRect = threadEl.getBoundingClientRect();
+                                    const menuWidth = 178;
+                                    const margin = 8;
+                                    const preferredLeft = !isOut ? Math.max(bubbleRect.left, btnRect.right - menuWidth) : btnRect.left;
+                                    const clampedLeft = Math.max(threadRect.left + margin, Math.min(preferredLeft, threadRect.right - menuWidth - margin));
+                                    const openUp = btnRect.bottom + 215 > threadRect.bottom && btnRect.top - threadRect.top > 215;
+                                    setCtxMenuPos({ left: Math.round(clampedLeft - bubbleRect.left), openUp });
+                                  } else {
+                                    setCtxMenuPos(null);
+                                  }
+                                  setActiveCtxMsgId(m.id);
+                                }}
+                              >
+                                ⋮
+                              </button>
                             </div>
                             {isMenuOpen && (
-                              <div className="ctx-menu" onClick={e => e.stopPropagation()}>
+                              <div
+                                className="ctx-menu"
+                                style={
+                                  ctxMenuPos
+                                    ? ctxMenuPos.openUp
+                                      ? { left: ctxMenuPos.left, right: 'auto', top: 'auto', bottom: 'calc(100% - 2px)' }
+                                      : { left: ctxMenuPos.left, right: 'auto', top: 28 }
+                                    : undefined
+                                }
+                                onClick={e => e.stopPropagation()}
+                              >
                                 <div className="reaction-picker-row">
                                   {QUICK_REACTIONS.map(em => (
                                     <button key={em} type="button" className="reaction-pick-btn" title={`React ${em}`} onClick={() => toggleReaction(m.id, em)}>
@@ -792,6 +1821,16 @@ export default function App() {
                       );
                     })}
                   </div>
+                  {(() => {
+                    const typingNames = activeChatId ? Object.values(typingByChat[activeChatId] || {}) : [];
+                    if (typingNames.length === 0) return null;
+                    return (
+                      <div className="typing-indicator" aria-live="polite">
+                        <span className="typing-dots"><span /><span /><span /></span>
+                        <span>{typingNames.join(', ')} typing...</span>
+                      </div>
+                    );
+                  })()}
                   <div className="chat-composer">
                     {replyDraft && (
                       <div className="composer-banner">
@@ -805,7 +1844,7 @@ export default function App() {
                         <span style={{ cursor: 'pointer', marginLeft: 8 }} onClick={() => setForwardDraft(null)}>✕</span>
                       </div>
                     )}
-                    <textarea value={draft} placeholder="Write a message..." onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} />
+                    <textarea value={draft} placeholder="Write a message..." onChange={e => handleDraftChange(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} />
                     <div className="composer-bar">
                       <span>Enter to send · Shift + Enter for new line</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
@@ -817,7 +1856,7 @@ export default function App() {
                                 type="button"
                                 className="emoji-grid-btn"
                                 title={`Insert ${em}`}
-                                onClick={() => { setDraft(prev => prev + em); setShowEmojiPicker(false); }}
+                                onClick={() => { handleDraftChange(draft + em); setShowEmojiPicker(false); }}
                               >
                                 {em}
                               </button>
@@ -1104,13 +2143,42 @@ export default function App() {
               <>
                 <div className="page-head">
                   <h2>AI Agents</h2>
-                  <button className="btn-white" onClick={() => { setAgentForm({ id: 0, name: '', agentType: AgentTypeLabel.SystemAgent, description: '', provider: AgentProviderLabel.AfisolAi, endpointUrl: '', isEnabled: true }); setShowAgentModal(true); }}>+ Add Agent</button>
+                  <button
+                    className="btn-white"
+                    type="button"
+                    onClick={() => {
+                      setAgentForm({
+                        id: 0,
+                        name: '',
+                        agentType: AgentTypeLabel.SystemAgent,
+                        ownerName: userName,
+                        description: '',
+                        provider: AgentProviderLabel.AfisolAi,
+                        endpointUrl: '',
+                        isEnabled: true
+                      });
+                      setView('agent-form');
+                    }}
+                  >
+                    + Add Agent
+                  </button>
                 </div>
                 <table className="data-table">
-                  <thead><tr><th>Name</th><th>Type</th><th>Owner</th><th>Description</th><th>Provider</th><th>Endpoint URL</th><th>Status</th><th>Actions</th></tr></thead>
+                  <thead><tr><th>Name</th><th>Type</th><th>Owner</th><th>Description</th><th>Provider</th><th>Endpoint URL</th><th>Status</th></tr></thead>
                   <tbody>
                     {agents.map(a => (
-                      <tr key={a.id}>
+                      <tr
+                        key={a.id}
+                        className="clickable-row"
+                        tabIndex={0}
+                        onClick={() => openEditAgent(a)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditAgent(a);
+                          }
+                        }}
+                      >
                         <td><span className="code-link">{a.name}</span></td>
                         <td>{a.agentType}</td>
                         <td>{a.ownerName}</td>
@@ -1118,10 +2186,6 @@ export default function App() {
                         <td>{a.provider}</td>
                         <td style={{ color: 'var(--muted)' }}>{a.endpointUrl}</td>
                         <td><span style={{ color: a.isEnabled ? '#16a34a' : '#64748b' }}>{a.isEnabled ? 'Active' : 'Inactive'}</span></td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <button className="btn btn-sm" onClick={() => { setAgentForm({ id: a.id, name: a.name, agentType: a.agentType, description: a.description, provider: a.provider, endpointUrl: a.endpointUrl, isEnabled: a.isEnabled }); setShowAgentModal(true); }}>Edit</button>{' '}
-                          <button className="btn btn-sm" style={{ color: '#dc2626' }} onClick={() => deleteAgent(a)}>Delete</button>
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1129,17 +2193,41 @@ export default function App() {
               </>
             )}
 
+            {view === 'agent-form' && (
+              <AgentFormView
+                initialAgent={agentForm}
+                ownerName={userName}
+                isSaving={isSavingAgent}
+                onCancel={() => setView('agents')}
+                onSave={saveAgentForm}
+                onDelete={async values => {
+                  if (values.id > 0) await deleteAgent(values);
+                }}
+              />
+            )}
+
             {view === 'keys' && (
               <>
                 <div className="page-head">
-                  <h2>Agent Access Keys</h2>
-                  <button className="btn-white" onClick={() => { setKeyForm({ agentId: agents[0]?.id || 0, keyName: '', secretKey: '', expiresAt: '2027-01-25' }); setShowKeyModal(true); }}>+ Add Access Key</button>
+                  <h2>Credentials &amp; Secrets</h2>
+                  <button className="btn-white" type="button" onClick={openAddAccessKey}>+ Add Credential &amp; Secret</button>
                 </div>
                 <table className="data-table">
-                  <thead><tr><th>Key Name</th><th>Agent</th><th>Created</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead>
+                  <thead><tr><th>Credential Name</th><th>Agent</th><th>Created</th><th>Expires</th><th>Status</th></tr></thead>
                   <tbody>
                     {accessKeys.map(k => (
-                      <tr key={k.id}>
+                      <tr
+                        key={k.id}
+                        className="clickable-row"
+                        tabIndex={0}
+                        onClick={() => openEditAccessKey(k)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditAccessKey(k);
+                          }
+                        }}
+                      >
                         <td>
                           <div className="code-link">{k.keyName}</div>
                           <div className="code-chip">{k.tokenPreview}</div>
@@ -1151,15 +2239,108 @@ export default function App() {
                         <td>{k.createdAt}</td>
                         <td>{k.expiresAt}</td>
                         <td><span style={{ color: k.status === AccessKeyStatusLabel.Active ? '#16a34a' : '#64748b' }}>{k.status}</span></td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <button className="btn btn-sm" onClick={() => revokeAccessKey(k)}>Revoke</button>{' '}
-                          <button className="btn btn-sm" style={{ color: '#dc2626' }} onClick={() => deleteAccessKey(k)}>Delete</button>
-                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </>
+            )}
+
+            {view === 'key-form' && (
+              <AccessKeyFormView
+                initialKey={keyForm}
+                agents={agents.map(a => ({ id: a.id, name: a.name }))}
+                isSaving={isSavingKey}
+                onCancel={() => setView('keys')}
+                onSave={saveAccessKeyForm}
+                onRevoke={async values => {
+                  if (values.id > 0) await revokeAccessKey(values);
+                }}
+                onDelete={async values => {
+                  if (values.id > 0) await deleteAccessKey(values);
+                }}
+              />
+            )}
+
+            {view === 'tools-mcp' && (
+              <ToolsMcpView
+                servers={mcpServers}
+                tools={mcpTools}
+                activeTab={toolsMcpTab}
+                onTabChange={setToolsMcpTab}
+                onAddServer={openAddMcpServer}
+                onEditServer={openEditMcpServer}
+                onAddTool={openAddTool}
+                onEditTool={openEditTool}
+                accessDeniedMessage={toolsMcpAccessDenied}
+              />
+            )}
+
+            {view === 'mcp-form' && (
+              <McpServerFormView
+                initialServer={mcpServerForm}
+                agents={agents.map(a => ({ id: a.id, name: a.name }))}
+                accessKeys={accessKeys.map(k => ({ id: k.id, keyName: k.keyName, tokenPreview: k.tokenPreview, status: k.status }))}
+                discoveredTools={mcpTools.filter(t => t.serverId === mcpServerForm.id)}
+                isSaving={isSavingMcp}
+                onCancel={() => setView('tools-mcp')}
+                onSave={saveMcpServerForm}
+                onTestSync={testAndSyncMcpServer}
+                onDelete={deleteMcpServer}
+                onToggleToolEnabled={toggleDiscoveredToolEnabled}
+              />
+            )}
+
+            {view === 'tool-form' && (
+              <ToolFormView
+                initialTool={mcpToolForm}
+                agents={agents.map(a => ({ id: a.id, name: a.name }))}
+                servers={mcpServers}
+                isSaving={isSavingMcp}
+                onCancel={() => setView('tools-mcp')}
+                onSave={saveToolForm}
+                onDelete={deleteTool}
+              />
+            )}
+
+            {view === 'connectors' && (
+              <ConnectorsView
+                apis={connectorApis}
+                dataSources={connectorDataSources}
+                activeTab={connectorsTab}
+                onTabChange={setConnectorsTab}
+                onAddApi={openAddConnectorApi}
+                onEditApi={openEditConnectorApi}
+                onAddDataSource={openAddConnectorDs}
+                onEditDataSource={openEditConnectorDs}
+                accessDeniedMessage={connectorsAccessDenied}
+              />
+            )}
+
+            {view === 'connector-api-form' && (
+              <ConnectorApiFormView
+                initialApi={connectorApiForm}
+                agents={agents.map(a => ({ id: a.id, name: a.name }))}
+                accessKeys={accessKeys.map(k => ({ id: k.id, keyName: k.keyName, tokenPreview: k.tokenPreview, status: k.status }))}
+                isSaving={isSavingConnector}
+                onCancel={() => setView('connectors')}
+                onSave={saveConnectorApiForm}
+                onTest={testConnectorApi}
+                onDelete={deleteConnectorApi}
+              />
+            )}
+
+            {view === 'connector-ds-form' && (
+              <ConnectorDataSourceFormView
+                initialDataSource={connectorDsForm}
+                agents={agents.map(a => ({ id: a.id, name: a.name }))}
+                isSaving={isSavingConnector}
+                onCancel={() => setView('connectors')}
+                onSave={saveConnectorDsForm}
+                onTest={testConnectorDs}
+                onRunSync={runConnectorDsSync}
+                onDelete={deleteConnectorDs}
+              />
             )}
 
             {view === 'permissions' && (
@@ -1196,7 +2377,7 @@ export default function App() {
                 <input
                   value={loginEmail}
                   onChange={e => setLoginEmail(e.target.value)}
-                  placeholder="Lasitha@hiveo.com or Sameera"
+                  placeholder="Enter email or username"
                   required
                   style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--border)', fontSize: 12.5 }}
                 />
@@ -1284,54 +2465,20 @@ export default function App() {
           </div>
         </div>
       )}
-      {showAgentModal && (
-        <div className="modal-backdrop" onClick={() => setShowAgentModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <span style={{ fontSize: 16 }}>{agentForm.id ? 'Edit Agent' : 'Add Agent'}</span>
-              <button className="btn btn-sm" onClick={() => setShowAgentModal(false)}>✕</button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
-              <input className="chat-search" style={{ margin: 0 }} placeholder="Name" value={agentForm.name} onChange={e => setAgentForm({ ...agentForm, name: e.target.value })} />
-              <select className="chat-search" style={{ margin: 0 }} value={agentForm.agentType} onChange={e => setAgentForm({ ...agentForm, agentType: e.target.value })}>
-                <option>System Agent</option><option>Individual</option><option>Employee Delegate</option>
-              </select>
-              <input className="chat-search" style={{ margin: 0 }} placeholder="Description" value={agentForm.description} onChange={e => setAgentForm({ ...agentForm, description: e.target.value })} />
-              <input className="chat-search" style={{ margin: 0 }} placeholder="Provider" value={agentForm.provider} onChange={e => setAgentForm({ ...agentForm, provider: e.target.value })} />
-              <input className="chat-search" style={{ margin: 0 }} placeholder="Endpoint URL" value={agentForm.endpointUrl} onChange={e => setAgentForm({ ...agentForm, endpointUrl: e.target.value })} />
-              <select className="chat-search" style={{ margin: 0 }} value={agentForm.isEnabled ? '1' : '0'} onChange={e => setAgentForm({ ...agentForm, isEnabled: e.target.value === '1' })}>
-                <option value="1">Active</option><option value="0">Inactive</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowAgentModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={saveAgentForm}>Save Agent</button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {showKeyModal && (
-        <div className="modal-backdrop" onClick={() => setShowKeyModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <span style={{ fontSize: 16 }}>Create Agent Access Key</span>
-              <button className="btn btn-sm" onClick={() => setShowKeyModal(false)}>✕</button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
-              <select className="chat-search" style={{ margin: 0 }} value={keyForm.agentId} onChange={e => setKeyForm({ ...keyForm, agentId: Number(e.target.value) })}>
-                {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <input className="chat-search" style={{ margin: 0 }} placeholder="Key Name *" value={keyForm.keyName} onChange={e => setKeyForm({ ...keyForm, keyName: e.target.value })} />
-              <input className="chat-search" style={{ margin: 0 }} placeholder="API Key / Secret (optional - paste Gemini key here)" value={keyForm.secretKey} onChange={e => setKeyForm({ ...keyForm, secretKey: e.target.value })} />
-              <input className="chat-search" style={{ margin: 0 }} type="date" value={keyForm.expiresAt} onChange={e => setKeyForm({ ...keyForm, expiresAt: e.target.value })} />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowKeyModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={generateAccessKey}>Generate Key</button>
-            </div>
-          </div>
-        </div>
+      {token && cliChatId !== null && (
+        <CliChatWindow
+          chatId={cliChatId}
+          chatName={chats.find(c => c.id === cliChatId)?.name || `Chat #${cliChatId}`}
+          userName={userName}
+          currentUserId={currentUserId}
+          messages={cliChatId === activeChatId ? messages : cliStandaloneMessages}
+          sending={cliSending}
+          minimized={cliMinimized}
+          onToggleMinimize={() => setCliMinimized(m => !m)}
+          onClose={() => setCliChatId(null)}
+          onSend={sendMessageFromCli}
+        />
       )}
     </div>
   );
